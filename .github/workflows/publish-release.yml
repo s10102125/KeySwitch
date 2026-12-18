@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - VERSION
+      - src/**
+      - tests/**
+      - installer/**
+      - .github/workflows/publish-release.yml
   workflow_dispatch:
 permissions:
   contents: write

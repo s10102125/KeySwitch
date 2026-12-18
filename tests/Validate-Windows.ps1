@@ -55,15 +55,15 @@ function FnRule([uint32]$key,[uint32]$returnKey,[string]$action){
     $r.Key=$key;$r.ReturnKey=$returnKey;$r.Action=$action
     return $r
 }
-[KeySwitch21.FunctionRowRule[]]$fn=@((FnRule 112 173 'Mute'),(FnRule 113 174 'VolumeDown'),(FnRule 123 135 'BrightnessUp'))
-if([KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,$normal)){throw 'Valid calibrated function rows rejected'}
+[KeySwitch21.FunctionRowRule[]]$fnRowsTest=@((FnRule 112 173 'Mute'),(FnRule 113 174 'VolumeDown'),(FnRule 123 135 'BrightnessUp'))
+if([KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fnRowsTest,$normal)){throw 'Valid calibrated function rows rejected'}
 if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 112 'Mute')),$normal)){throw 'Identical physical and Fn output accepted'}
 if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 65 'Mute')),$normal)){throw 'Typing key accepted as return key'}
 if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 173 'Mute'),(FnRule 113 173 'VolumeDown')),$normal)){throw 'Duplicate return key accepted'}
 if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 173 'Mute'),(FnRule 112 174 'VolumeDown')),$normal)){throw 'Duplicate F key accepted'}
-if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,[KeySwitch21.ShortcutRule[]]@((Rule 173 0 'Mute')))){throw 'Ordinary media rule collision accepted'}
-if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,[KeySwitch21.ShortcutRule[]]@((Rule 112 0 'Save')))){throw 'Ordinary F key collision accepted'}
-if([KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,[KeySwitch21.ShortcutRule[]]@((Rule 112 2 'Save')))){throw 'Modified F key incorrectly rejected'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fnRowsTest,[KeySwitch21.ShortcutRule[]]@((Rule 173 0 'Mute')))){throw 'Ordinary media rule collision accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fnRowsTest,[KeySwitch21.ShortcutRule[]]@((Rule 112 0 'Save')))){throw 'Ordinary F key collision accepted'}
+if([KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fnRowsTest,[KeySwitch21.ShortcutRule[]]@((Rule 112 2 'Save')))){throw 'Modified F key incorrectly rejected'}
 if(![KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$false,$true)){throw 'Physical mapped F key not recognized'}
 if([KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,16,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,2,$false,$true) -or
    [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,32,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$true,$true) -or
