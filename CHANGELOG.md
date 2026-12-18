@@ -2,6 +2,16 @@
 
 本文件由新至舊記錄 LAYR（原名 KeyRelay、KeySwitch）的版本變更。每次發布都須記錄新增、修正、相容性影響及驗證狀態。早期版本依保留的程式及使用說明整理，不代表所有版本仍提供下載或已通過實機驗證。
 
+## v3.5.2 Beta
+
+### 修正
+- 修復使用者回報主視窗 Logo 顯示彩色雜訊：主視窗直接載入獨立 PNG，不再從 ICO 轉 Bitmap。
+- Windows 桌面、系統匣與安裝程式 ICO 改用傳統未壓縮 32-bit DIB 格式（16–256px），提高 Windows .NET Framework 相容性。
+- 安裝程式包含並驗證 PNG 資源；更新與解除安裝處理新檔案。
+- 新增 Windows CI 實際 Logo 解碼及像素比對，而非只驗證圖示尺寸。未改動鍵盤管理功能、驅動、設定格式及安全限制。
+
+[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/LAYR-v3.5.2-Beta.zip?raw=true)
+
 ## v3.5.1 Beta
 
 ### 品牌更新

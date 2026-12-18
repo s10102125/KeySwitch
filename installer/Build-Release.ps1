@@ -16,7 +16,7 @@ try{
   if($LASTEXITCODE -ne 0){throw 'Launcher compilation failed'}
   if([Reflection.AssemblyName]::GetAssemblyName($launcher).Version.ToString() -ne "$version.0"){throw 'Launcher version mismatch'}
   (Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash | Set-Content (Join-Path $stage 'launcher.sha256') -Encoding ASCII
-  $files=@('Install.ps1','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','KeySwitch.ico','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd')
+  $files=@('Install.ps1','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','KeySwitch.ico','LAYR-logo.png','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd')
   foreach($name in $files){Copy-Item -LiteralPath (Join-Path $src $name) -Destination (Join-Path $stage $name)}
   # Use an ASCII resource filename to avoid compiler command-line encoding issues.
   $guide=Get-ChildItem -LiteralPath $src -Filter '*.txt' | Select-Object -First 1

@@ -10,7 +10,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v3.5.1 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v3.5.2 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -18,8 +18,8 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 
 **[LAYR 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
-- [LAYR Setup v3.5.1（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.5.1-beta/LAYR-Setup-v3.5.1-x64.exe) — 單一安裝程式。
-- [v3.5.1 ZIP 備用安裝包](downloads/LAYR-v3.5.1-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v3.5.2（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.5.2-beta/LAYR-Setup-v3.5.2-x64.exe) — 單一安裝程式。
+- [v3.5.2 ZIP 備用安裝包](downloads/LAYR-v3.5.2-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -128,6 +128,7 @@ Fn 多由鍵盤韌體處理，Windows 未必能取得原始 Fn。快捷鍵欄可
 
 | 版本 | 變更 |
 | --- | --- |
+| 3.5.2 | 修正 Windows 主視窗 Logo 顯示雜訊、ICO 格式；新增實際像素驗證 |
 | 3.5.1 | 更名 LAYR、全新標誌、安裝程式及網站品牌；保留舊版設定 |
 | 3.5.0 | Keyboard Studio、設定檔、視覺化編輯、進階快捷鍵、主題語言及更新診斷 |
 | 3.1.0 | 可校正 F1–F12 軟體反轉、Fn 按鍵辨識、亮度動作與安全暫停 |

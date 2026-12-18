@@ -211,8 +211,40 @@ try {
     if($assembly.Version.ToString() -ne "$version.0"){throw 'Launcher version mismatch'}
     $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($target)
     if($info.ProductName -ne 'LAYR'){throw 'Launcher product brand mismatch'}
-    $icon=New-Object Drawing.Icon((Join-Path $src 'KeySwitch.ico'),(New-Object Drawing.Size(32,32)))
-    try{if($icon.Width -ne 32 -or $icon.Height -ne 32){throw '32px icon unavailable'}}finally{$icon.Dispose()}
+    # Exercise the same PNG loading function used by the actual main window.
+    $brandTokens=$null;$brandErrors=$null
+    $brandAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$brandTokens,[ref]$brandErrors)
+    $definition=$brandAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Load-BrandImage'},$true)
+    if(!$definition){throw 'Missing actual main-window logo loader'}
+    . ([scriptblock]::Create($definition.Extent.Text))
+    $reference=Load-BrandImage (Join-Path $src 'LAYR-logo.png')
+    try{
+      if($reference.Width -ne 512 -or $reference.Height -ne 512){throw 'Logo PNG dimensions changed'}
+      $black=$reference.GetPixel(300,190);$white=$reference.GetPixel(256,70)
+      if($black.R -gt 45 -or $black.G -gt 45 -or $black.B -gt 45 -or $white.R -lt 225 -or $white.G -lt 225 -or $white.B -lt 225){throw 'Main logo bitmap corrupted'}
+      foreach($n in @(16,32,64)){
+        $icon=New-Object Drawing.Icon((Join-Path $src 'KeySwitch.ico'),(New-Object Drawing.Size($n,$n)))
+        try{
+          if($icon.Width -ne $n -or $icon.Height -ne $n){throw "Icon size unavailable: $n"}
+          $decoded=$icon.ToBitmap()
+          try{
+            $samples=0;$mismatches=0
+            for($y=2;$y -lt $n-2;$y++){
+              for($x=2;$x -lt $n-2;$x++){
+                $rx=[int][Math]::Floor(($x+0.5)*512/$n);$ry=[int][Math]::Floor(($y+0.5)*512/$n)
+                $ref=$reference.GetPixel($rx,$ry)
+                if($ref.A -lt 250 -or ($ref.R -gt 35 -and $ref.R -lt 235)){continue}
+                $samples++
+                $actual=$decoded.GetPixel($x,$y)
+                if([Math]::Abs([int]$ref.R-[int]$actual.R) -gt 95 -or [Math]::Abs([int]$ref.G-[int]$actual.G) -gt 95 -or [Math]::Abs([int]$ref.B-[int]$actual.B) -gt 95){$mismatches++}
+              }
+            }
+            if($samples -lt 30 -or $mismatches -gt $samples*0.20){throw "Icon decoded pixel corruption at $n px ($mismatches/$samples)"}
+            Write-Host "Icon visual pixel verification passed: $n px ($mismatches/$samples differing edge samples)"
+          }finally{$decoded.Dispose()}
+        }finally{$icon.Dispose()}
+      }
+    }finally{$reference.Dispose()}
     Write-Host "Managed launcher verified: $($assembly.Version) | $($info.ProductName)"
     Write-Host 'Windows compile checks passed. No drivers loaded or installed.'
 } finally {
