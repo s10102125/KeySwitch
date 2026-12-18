@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 
 # Parse every PowerShell script without executing it.
@@ -32,7 +32,7 @@ Add-Type -Path @((Join-Path $src 'DeviceProbe.cs'), (Join-Path $src 'Interceptio
 $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
-Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll'
+Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll'
 
 # Shortcut rules: preserve Insert / Win+Insert, reject unsafe bare text keys, duplicates and unknown actions.
 function Rule([uint32]$key,[uint32]$mods,[string]$action){
@@ -49,6 +49,27 @@ if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rul
 if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 45 0 'Unknown')))){throw 'Unknown action accepted'}
 if([KeySwitch21.HotkeyWindow]::Describe(45,8) -ne 'Win + Insert'){throw 'Shortcut description regression'}
 Write-Host 'Shortcut rule validation passed (no global hotkeys registered).'
+# Function-row calibration validation. No native keyboard hooks are installed by these tests.
+function FnRule([uint32]$key,[uint32]$returnKey,[string]$action){
+    $r=New-Object KeySwitch21.FunctionRowRule
+    $r.Key=$key;$r.ReturnKey=$returnKey;$r.Action=$action
+    return $r
+}
+[KeySwitch21.FunctionRowRule[]]$fn=@((FnRule 112 173 'Mute'),(FnRule 113 174 'VolumeDown'),(FnRule 123 135 'BrightnessUp'))
+if([KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,$normal)){throw 'Valid calibrated function rows rejected'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 112 'Mute')),$normal)){throw 'Identical physical and Fn output accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 65 'Mute')),$normal)){throw 'Typing key accepted as return key'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 173 'Mute'),(FnRule 113 173 'VolumeDown')),$normal)){throw 'Duplicate return key accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@((FnRule 112 173 'Mute'),(FnRule 112 174 'VolumeDown')),$normal)){throw 'Duplicate F key accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,[KeySwitch21.ShortcutRule[]]@((Rule 173 0 'Mute')))){throw 'Ordinary media rule collision accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,[KeySwitch21.ShortcutRule[]]@((Rule 112 0 'Save')))){throw 'Ordinary F key collision accepted'}
+if([KeySwitch21.HotkeyWindow]::ValidateFunctionRows($fn,[KeySwitch21.ShortcutRule[]]@((Rule 112 2 'Save')))){throw 'Modified F key incorrectly rejected'}
+if(![KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$false,$true)){throw 'Physical mapped F key not recognized'}
+if([KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,16,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,2,$false,$true) -or
+   [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,32,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$true,$true) -or
+   [KeySwitch21.HotkeyWindow]::FunctionHookDecision(65,0,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$false,$false)){throw 'Function hook safety gate regression'}
+Write-Host 'Function row calibration, collision and injection safety checks passed (no hooks installed).'
+
 
 # Bluetooth classification must take precedence over its host USB radio.
 if ([KeySwitch22.DeviceProbe]::Classify('HID\Example', [string[]]@('BTHENUM\Dev_001122334455\A','USB\VID_1234&PID_5678'), $true) -ne 'Bluetooth') { throw 'Classic Bluetooth classified as USB' }

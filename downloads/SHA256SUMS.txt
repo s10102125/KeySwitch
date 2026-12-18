@@ -1,4 +1,5 @@
 f80c1a740ae9c02b9f6af3e3a989a3096ef8c99b05d212c91403d552d2bb9d48  KeyRelay-v3.0.0-Beta.zip
+b996ecea605d858f6d2abbccce1ddad01c1041716741b33ba513516a00ae6bb7  KeyRelay-v3.1.0-Beta.zip
 663eb6144f12ebe890094e94c71563e9c34f9d228df8a9a279bb67612c19c450  KeySwitch-v2.4.1-HP-Fix.zip
 f290c7c565d985499160e30f399ffc39e20e9143759963d17a8693f1126d7d8d  KeySwitch-v2.5.0-HP-Beta.zip
 8e74cda53d584a7a4bd2d9ee61f3ce23f90b1682c32d02e78aee3ed86db0ab44  KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip
