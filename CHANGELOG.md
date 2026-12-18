@@ -20,7 +20,7 @@
 - 安裝檔未數位簽章。真正 Fn 輸出、全域快捷鍵、藍牙及驅動需實機測試。
 
 ### 驗證
-- 新增快捷鍵規則、重複與保留鍵測試，以及安裝程式編譯和內嵌資源校驗；不執行實機安裝或驅動。
+- [Windows 自動驗證與打包](https://github.com/s10102125/KeySwitch/actions/runs/50372054779) 通過：快捷鍵規則、藍牙安全、PNG 儲存、C#／PowerShell 編譯及安裝程式內嵌資源校驗。已發布 EXE、ZIP 與 SHA-256；未執行實機安裝、全域註冊或驅動。
 
 [官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/KeyRelay-v3.0.0-Beta.zip?raw=true)
 

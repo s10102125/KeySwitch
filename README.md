@@ -12,7 +12,7 @@ KeyRelay 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP V
 
 ## 下載
 
-**[官方下載頁／GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
+**[KeyRelay 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
 - [KeyRelay Setup v3.0.0（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.0.0-beta/KeyRelay-Setup-v3.0.0-x64.exe) — 單一安裝程式。
 - [v3.0.0 ZIP 備用安裝包](downloads/KeyRelay-v3.0.0-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
