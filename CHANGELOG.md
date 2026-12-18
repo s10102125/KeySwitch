@@ -18,7 +18,7 @@
 - 英文為介面預覽，舊版驅動和部分狀態訊息維持繁中；實際 Fn、手勢、應用程式啟動、USB／藍牙及其他品牌硬體需實機驗證。安裝程式未簽章。
 
 ### 驗證
-- 增加進階規則、雙擊／長按時間、應用程式範圍、更新資料解析、Studio UI 控制項及設定檔隔離測試。Windows 發布流程另測既有 Fn、藍牙安全及安裝程式資源。
+- [Windows 發布與驗證流程](https://github.com/s10102125/KeySwitch/actions/runs/50378248429) 通過：進階規則、雙擊／長按時間、前景應用程式範圍、更新資料解析、Studio UI 控制項、設定檔遷移與隔離、Fn 校正、藍牙安全、PNG、PowerShell/C# 編譯及安裝程式資源校驗。EXE、ZIP 與 SHA-256 已上傳。未安裝驅動或註冊實機全域攔截，未實際啟動應用程式。
 
 [官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/KeyRelay-v3.5.0-Beta.zip?raw=true)
 
