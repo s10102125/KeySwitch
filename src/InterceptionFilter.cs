@@ -1,4 +1,4 @@
-﻿// KeySwitch 3.5.0 experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 3.5.1 experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;

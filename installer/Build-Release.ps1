@@ -7,7 +7,7 @@ if($version -notmatch '^\d+\.\d+\.\d+$'){throw 'Invalid version'}
 if(!$OutputFolder){$OutputFolder=Join-Path $root 'dist'}
 $null=New-Item -ItemType Directory -Path $OutputFolder -Force
 $OutputFolder=(Resolve-Path -LiteralPath $OutputFolder).Path
-$stage=Join-Path ([IO.Path]::GetTempPath()) ('KeyRelay-build-'+[Guid]::NewGuid().ToString('N'))
+$stage=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-build-'+[Guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $stage
 $compiler=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 try{
@@ -24,7 +24,7 @@ try{
   Copy-Item -LiteralPath $guide.FullName -Destination (Join-Path $stage 'Guide.txt')
   $files+=@('Guide.txt','KeySwitch.exe','launcher.sha256')
   $resources=@($files | ForEach-Object {"/resource:"+ (Join-Path $stage $_)+",Payload."+ $_})
-  $setup=Join-Path $OutputFolder ("KeyRelay-Setup-v"+$version+"-x64.exe")
+  $setup=Join-Path $OutputFolder ("LAYR-Setup-v"+$version+"-x64.exe")
   & $compiler /nologo /target:winexe /platform:x64 /optimize+ ("/out:$setup") ("/win32icon:"+(Join-Path $src 'KeySwitch.ico')) ("/win32manifest:"+(Join-Path $src 'app.manifest')) /reference:System.Windows.Forms.dll @resources (Join-Path $PSScriptRoot 'Setup.cs')
   if($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $setup)){throw 'Setup compilation failed'}
   if([Reflection.AssemblyName]::GetAssemblyName($setup).Version.ToString() -ne "$version.0"){throw 'Setup version mismatch'}
@@ -39,10 +39,10 @@ try{
       if($actual -ne (Get-FileHash -LiteralPath (Join-Path $stage $name) -Algorithm SHA256).Hash){throw "Payload hash mismatch: $name"}
     }
   }finally{$sha.Dispose()}
-  $zip=Join-Path $root ("downloads\KeyRelay-v"+$version+"-Beta.zip")
+  $zip=Join-Path $root ("downloads\LAYR-v"+$version+"-Beta.zip")
   Copy-Item -LiteralPath $zip -Destination $OutputFolder -Force
   Get-ChildItem -LiteralPath $OutputFolder -File | Where-Object {$_.Extension -in @('.exe','.zip')} | ForEach-Object {('{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$_.Name)} | Set-Content (Join-Path $OutputFolder 'SHA256SUMS.txt') -Encoding ASCII
-  Write-Host "KeyRelay installer compiled and all embedded resources verified: $setup"
+  Write-Host "LAYR installer compiled and all embedded resources verified: $setup"
 }finally{
   Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
 }

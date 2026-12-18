@@ -5,11 +5,11 @@ using System.Reflection;
 using System.Windows.Forms;
 using System.Security.Principal;
 
-[assembly: AssemblyTitle("KeyRelay Setup")]
-[assembly: AssemblyProduct("KeyRelay")]
-[assembly: AssemblyDescription("KeyRelay Windows installer")]
-[assembly: AssemblyVersion("3.5.0.0")]
-[assembly: AssemblyFileVersion("3.5.0.0")]
+[assembly: AssemblyTitle("LAYR Setup")]
+[assembly: AssemblyProduct("LAYR")]
+[assembly: AssemblyDescription("LAYR Windows installer")]
+[assembly: AssemblyVersion("3.5.1.0")]
+[assembly: AssemblyFileVersion("3.5.1.0")]
 
 internal static class Setup
 {
@@ -24,7 +24,7 @@ internal static class Setup
         try {
             if(args.Length!=0)throw new ArgumentException("Unsupported setup arguments.");
             if(!Environment.Is64BitOperatingSystem || !Environment.Is64BitProcess)
-                throw new InvalidOperationException("KeyRelay requires a Windows x64 computer.");
+                throw new InvalidOperationException("LAYR requires a Windows x64 computer.");
             if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
                 throw new InvalidOperationException("Setup requires administrator permission.");
             // Never execute elevated scripts from a world-writable temporary folder.
@@ -52,7 +52,7 @@ internal static class Setup
                 return process.ExitCode;
             }
         } catch(Exception e) {
-            MessageBox.Show("安裝未完成："+e.Message,"KeyRelay Setup",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            MessageBox.Show("安裝未完成："+e.Message,"LAYR Setup",MessageBoxButtons.OK,MessageBoxIcon.Error);
             return 1;
         } finally {
             // Delete only the unique staging directory created by this process.

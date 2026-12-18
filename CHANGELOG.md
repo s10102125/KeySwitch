@@ -1,6 +1,17 @@
 # 版本日誌 / Changelog
 
-本文件由新至舊記錄 KeyRelay（原名 KeySwitch）的版本變更。每次發布都須記錄新增、修正、相容性影響及驗證狀態。早期版本依保留的程式及使用說明整理，不代表所有版本仍提供下載或已通過實機驗證。
+本文件由新至舊記錄 LAYR（原名 KeyRelay、KeySwitch）的版本變更。每次發布都須記錄新增、修正、相容性影響及驗證狀態。早期版本依保留的程式及使用說明整理，不代表所有版本仍提供下載或已通過實機驗證。
+
+## v3.5.1 Beta
+
+### 品牌更新
+- 正式更名為 **LAYR**，使用疊層鍵帽及 L 字負空間設計，新增透明標誌、Wordmark 與高對比多尺寸 Windows ICO。
+- 主視窗、Keyboard Studio、系統匣、安裝程式、開始功能表捷徑、解除安裝資訊及官網同步採用新名稱。
+- 保留既有 KeySwitch 安裝路徑、排程、互斥鎖、設定檔及 KeyRelay.Profile.1 匯入／匯出格式，以便原使用者直接升級；清理舊版開始功能表程式與移除捷徑。
+- 僅品牌與包裝調整；鍵盤屏蔽、自訂快捷鍵及 Fn 安全限制維持 v3.5.0。相容性仍以 HP Victus 15（HPQ8001）為主要開發目標，未完成實機驗證。
+- 安裝程式與 ZIP 由 Windows CI 驗證及發布；第三方驅動不會自動安裝，安裝程式未簽章。
+
+[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/LAYR-v3.5.1-Beta.zip?raw=true)
 
 ## v3.5.0 Beta
 

@@ -9,8 +9,8 @@ if(!([Security.Principal.WindowsPrincipal]$who).IsInRole([Security.Principal.Win
   exit
 }
 Add-Type -AssemblyName System.Windows.Forms
-function Notice($msg,$kind='Information'){[Windows.Forms.MessageBox]::Show($msg,'KeySwitch 驅動管理','OK',$kind)|Out-Null}
-function Confirm($msg){return [Windows.Forms.MessageBox]::Show($msg,'KeySwitch 驅動管理','YesNo','Warning') -eq 'Yes'}
+function Notice($msg,$kind='Information'){[Windows.Forms.MessageBox]::Show($msg,'LAYR 驅動管理','OK',$kind)|Out-Null}
+function Confirm($msg){return [Windows.Forms.MessageBox]::Show($msg,'LAYR 驅動管理','YesNo','Warning') -eq 'Yes'}
 function Sha($p){(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash}
 function Verify($path,$expected){
   if(!(Test-Path -LiteralPath $path)){throw "檔案不存在：$path"}
@@ -26,9 +26,9 @@ $destDll=Join-Path $dir 'interception.dll'
 $temp=$null
 try{
   # Never change memory integrity, Secure Boot, test signing, or antivirus.
-  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 KeyRelay 3.5.0。'}
+  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 LAYR 3.5.1。'}
   if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '不安全的安裝目錄。'}
-  try{$m=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1');$m.Dispose();throw '請先用系統匣「恢復並離開」退出 KeySwitch。'}catch [Threading.WaitHandleCannotBeOpenedException]{}
+  try{$m=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1');$m.Dispose();throw '請先用系統匣「恢復並離開」退出 LAYR。'}catch [Threading.WaitHandleCannotBeOpenedException]{}
   foreach($file in @($destInstaller,$destDll)){
     if((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '安裝檔案為連結，拒絕操作。'}
   }
@@ -74,6 +74,6 @@ try{
   Write-Host '執行官方驅動安裝程式…'
   $p=Start-Process -FilePath $destInstaller -ArgumentList '/install' -Wait -PassThru
   if($p.ExitCode -ne 0){throw "官方安裝程式傳回 $($p.ExitCode)。若有部分安裝，請使用 DriverRemove.cmd。"}
-  Notice '已執行官方驅動安裝程式。請確認沒有錯誤後儲存工作、手動重新開機。重新開機後才開啟 KeySwitch 測試。'
+  Notice '已執行官方驅動安裝程式。請確認沒有錯誤後儲存工作、手動重新開機。重新開機後才開啟 LAYR 測試。'
 }catch{Notice "驅動操作停止：$($_.Exception.Message)" 'Error';exit 1}
 finally{if($temp -and (Test-Path -LiteralPath $temp)){Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue}}

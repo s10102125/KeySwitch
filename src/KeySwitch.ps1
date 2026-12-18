@@ -21,7 +21,7 @@ if(!$admin){
 }
 function Notice([string]$message,[string]$kind='Information'){
   Add-Type -AssemblyName System.Windows.Forms
-  [Windows.Forms.MessageBox]::Show($message,'KeyRelay','OK',$kind) | Out-Null
+  [Windows.Forms.MessageBox]::Show($message,'LAYR','OK',$kind) | Out-Null
 }
 function Start-MenuLinks {
   $root=[Environment]::GetFolderPath('CommonPrograms')
@@ -29,7 +29,7 @@ function Start-MenuLinks {
   New-Item -ItemType Directory -Path $folder -Force | Out-Null
   $shell=New-Object -ComObject WScript.Shell
   $target=Join-Path $dir 'KeySwitch.exe'
-  foreach($item in @(@('KeyRelay',''),@('緊急恢復鍵盤','--recover'),@('移除 KeyRelay','--uninstall'))){
+  foreach($item in @(@('LAYR',''),@('緊急恢復鍵盤','--recover'),@('移除 LAYR','--uninstall'))){
     $link=$shell.CreateShortcut((Join-Path $folder ($item[0]+'.lnk')))
     if(Test-Path -LiteralPath $target){
       $link.TargetPath=$target;$link.Arguments=$item[1];$link.IconLocation=$target+',0'
@@ -47,7 +47,7 @@ function Start-MenuLinks {
       $link.TargetPath=$ps;$link.Arguments=('-NoProfile -ExecutionPolicy Bypass -File "'+$path+'"'+$entry[2]);$link.WorkingDirectory=$env:SystemRoot;$link.Save()
     }
   }
-  foreach($oldName in @('KeySwitch.lnk','移除 KeySwitch.lnk')){Remove-Item -LiteralPath (Join-Path $folder $oldName) -Force -ErrorAction SilentlyContinue}
+  foreach($oldName in @('KeySwitch.lnk','KeyRelay.lnk','移除 KeySwitch.lnk','移除 KeyRelay.lnk')){Remove-Item -LiteralPath (Join-Path $folder $oldName) -Force -ErrorAction SilentlyContinue}
 }
 function Log([string]$v){
   try { if((Test-Path $log) -and (Get-Item $log).Length -gt 500000){Clear-Content $log}; Add-Content -LiteralPath $log -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date),$v) -Encoding UTF8 } catch {}
@@ -198,10 +198,10 @@ if($Install){
   }catch{Notice "安裝失敗：$($_.Exception.Message)" 'Error';exit 1}
   exit
 }
-if(!(Test-Path -LiteralPath $dir)){Write-Host '請先安裝 KeySwitch。';exit 1}
+if(!(Test-Path -LiteralPath $dir)){Write-Host '請先安裝 LAYR。';exit 1}
 if($Recover -or $BootRecover){
   try{
-    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽、功能列反轉及進階快捷鍵復原要求。請等候數秒；若未恢復，退出 KeyRelay 或重新開機。'}
+    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽、功能列反轉及進階快捷鍵復原要求。請等候數秒；若未恢復，退出 LAYR 或重新開機。'}
     elseif(Test-Path -LiteralPath $journal){Stop-Auto}
   }catch{Log "Recovery failed: $_"; if($Recover){Notice "恢復未確認：$_" 'Error'};exit 1}
   exit
@@ -217,7 +217,7 @@ if($Uninstall){
     Login-Task $false
     Unregister-ScheduledTask -TaskName $bootTask -Confirm:$false -ErrorAction SilentlyContinue
     $folder=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KeySwitch'
-    foreach($name in @('KeySwitch.lnk','KeyRelay.lnk','緊急恢復鍵盤.lnk','移除 KeySwitch.lnk','移除 KeyRelay.lnk','安裝選用鍵盤驅動.lnk','移除選用鍵盤驅動.lnk')){
+    foreach($name in @('KeySwitch.lnk','KeyRelay.lnk','LAYR.lnk','緊急恢復鍵盤.lnk','移除 KeySwitch.lnk','移除 KeyRelay.lnk','移除 LAYR.lnk','安裝選用鍵盤驅動.lnk','移除選用鍵盤驅動.lnk')){
       Remove-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
     }
     if((Test-Path $folder) -and !(Get-ChildItem -LiteralPath $folder -Force)){Remove-Item -LiteralPath $folder -Force}
@@ -277,7 +277,7 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='KeyRelay 3.5.0 Beta | 鍵盤管理'
+$f.Text='LAYR 3.5.1 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -316,11 +316,11 @@ $brandPicture.Location=New-Object Drawing.Point(24,21);$brandPicture.Size=New-Ob
 $brandPicture.SizeMode='Zoom'
 try{$brandIcon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'),(New-Object Drawing.Size(64,64)));$brandPicture.Image=$brandIcon.ToBitmap();$brandIcon.Dispose()}catch{}
 $f.Controls.Add($brandPicture)
-$title=Label 'KeyRelay' 88 15 475 41
+$title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.5.0 Beta' 627 26 125 26
+$ver=Label '3.5.1 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -357,7 +357,7 @@ $footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證
 $footer.ForeColor=$muted
 
 $tip=New-Object Windows.Forms.NotifyIcon
-if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='KeyRelay 鍵盤管理';$tip.Visible=$true
+if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='LAYR 鍵盤管理';$tip.Visible=$true
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $mOpen=$menu.Items.Add('開啟設定')
 $mShot=$menu.Items.Add('快捷鍵管理')
@@ -722,7 +722,7 @@ namespace KeySwitch21 {
       return System.Threading.Tasks.Task.Factory.StartNew(delegate {
         try{
           var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/s10102125/KeySwitch/releases?per_page=10");
-          request.UserAgent="KeyRelay-UpdateCheck";request.Accept="application/vnd.github+json";request.Timeout=8000;request.ReadWriteTimeout=8000;request.AllowAutoRedirect=false;
+          request.UserAgent="LAYR-UpdateCheck";request.Accept="application/vnd.github+json";request.Timeout=8000;request.ReadWriteTimeout=8000;request.AllowAutoRedirect=false;
           using(var response=request.GetResponse())using(var stream=response.GetResponseStream())using(var reader=new StreamReader(stream)){
             char[] buffer=new char[4096];var output=new System.Text.StringBuilder();int n;
             while((n=reader.Read(buffer,0,buffer.Length))>0){output.Append(buffer,0,n);if(output.Length>1048576)throw new IOException("Response too large.");}
@@ -930,7 +930,7 @@ namespace KeySwitch21 {
         if(pendingTarget!=fore||now-pendingAt>2000){pendingAction=null;return;}
         if(FunctionRowHook.ModifiersDown())return;
         var rule=pendingAction;pendingAction=null;
-        try{RunAdvanced(rule);}catch(Exception e){AdvancedReport=e.Message;MessageBox.Show(e.Message,"KeyRelay");}
+        try{RunAdvanced(rule);}catch(Exception e){AdvancedReport=e.Message;MessageBox.Show(e.Message,"LAYR");}
       }
     }
     static void SendText(string value){
@@ -944,7 +944,7 @@ namespace KeySwitch21 {
     }
     static void LaunchAsDesktopUser(string path){
       if(!ValidLaunchPath(path)||!File.Exists(path))throw new InvalidOperationException("Application file not found or invalid.");
-      // Refuse to launch an arbitrary executable from the elevated KeyRelay process.
+      // Refuse to launch an arbitrary executable from the elevated LAYR process.
       // Use the existing non-elevated Explorer desktop shell, never Process.Start as fallback.
       uint pid;IntPtr desktop=GetShellWindow();GetWindowThreadProcessId(desktop,out pid);
       if(desktop==IntPtr.Zero||pid==0)throw new InvalidOperationException("Desktop shell unavailable.");
@@ -1047,7 +1047,7 @@ namespace KeySwitch21 {
             }
             if(!changed)throw new InvalidOperationException("目前螢幕沒有提供 Windows 亮度控制介面。");
           }
-        }catch(Exception e){MessageBox.Show(e.Message,"KeyRelay 亮度");}
+        }catch(Exception e){MessageBox.Show(e.Message,"LAYR 亮度");}
         finally{System.Threading.Interlocked.Exchange(ref brightnessBusy,0);}
       });
     }
@@ -1149,7 +1149,7 @@ namespace KeySwitch21 {
           try{
             if(fnRows.TryGetValue(key,out row))RunAction(row.Action);
             else if(fnReturns.TryGetValue(key,out original))SendFunction(original);
-          }catch(Exception e){StopFunctionRows();LastReport="功能列反轉已停止："+e.Message;MessageBox.Show(LastReport,"KeyRelay 功能列");}
+          }catch(Exception e){StopFunctionRows();LastReport="功能列反轉已停止："+e.Message;MessageBox.Show(LastReport,"LAYR 功能列");}
         }
         return;
       }
@@ -1166,7 +1166,7 @@ namespace KeySwitch21 {
       if(m.Msg==WM_HOTKEY && active.TryGetValue(m.WParam.ToInt32(),out r)) {
         long l=m.LParam.ToInt64();
         if(((l>>16)&0xFFFF)==r.Key && (l&15)==r.Modifiers) {
-          try{RunAction(r.Action);}catch(Exception e){MessageBox.Show(e.Message,"KeyRelay");}
+          try{RunAction(r.Action);}catch(Exception e){MessageBox.Show(e.Message,"LAYR");}
         }
         return;
       }
@@ -1184,7 +1184,7 @@ try{
   else{Log 'Device notifications unavailable; safety polling remains active'}
 }catch{Log "Device notification window unavailable: $_"}
 $shotForm=New-Object Windows.Forms.Form
-$shotForm.Text='KeyRelay | 快捷鍵管理'
+$shotForm.Text='LAYR | 快捷鍵管理'
 $shotForm.ClientSize=New-Object Drawing.Size(700,510)
 $shotForm.FormBorderStyle='FixedDialog'
 $shotForm.MaximizeBox=$false;$shotForm.MinimizeBox=$false
@@ -1394,7 +1394,7 @@ foreach($c in $shotForm.Controls){
 
 # Function-row configuration: explicit two-key calibration, opt-in, no driver.
 $fnForm=New-Object Windows.Forms.Form
-$fnForm.Text='KeyRelay | 功能列反轉（Fn Lock Beta）'
+$fnForm.Text='LAYR | 功能列反轉（Fn Lock Beta）'
 $fnForm.ClientSize=New-Object Drawing.Size(730,550)
 $fnForm.FormBorderStyle='FixedDialog';$fnForm.MaximizeBox=$false;$fnForm.MinimizeBox=$false
 $fnForm.StartPosition='CenterParent';$fnForm.AutoScaleMode='Dpi'
@@ -1613,7 +1613,7 @@ if($script:cfg.Language -eq 'en-US'){
   foreach($ctl in $menu.Items){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
 }
 $studio=New-Object Windows.Forms.Form
-$studio.Text='KeyRelay | Keyboard Studio'
+$studio.Text='LAYR | Keyboard Studio'
 $studio.ClientSize=New-Object Drawing.Size(880,650);$studio.MinimumSize=New-Object Drawing.Size(896,688)
 $studio.StartPosition='CenterScreen';$studio.Font=$f.Font;$studio.BackColor=$baseColor;$studio.ForeColor=$ink;$studio.AutoScaleMode='Dpi';$studio.FormBorderStyle='FixedDialog';$studio.MaximizeBox=$false;$studio.MinimizeBox=$false
 $tabs=New-Object Windows.Forms.TabControl;$tabs.Location=New-Object Drawing.Point(12,12);$tabs.Size=New-Object Drawing.Size(856,592);$studio.Controls.Add($tabs)
@@ -1785,7 +1785,7 @@ $pUnbind.Add_Click({
 $pDelete.Add_Click({
   try{
     $p=Selected-Profile;if($p.Id -eq $script:cfg.DefaultProfile){throw 'Default profile cannot be deleted.'}
-    if([Windows.Forms.MessageBox]::Show((L '刪除此設定檔？' 'Delete this profile?'),'KeyRelay','YesNo','Question') -ne 'Yes'){return}
+    if([Windows.Forms.MessageBox]::Show((L '刪除此設定檔？' 'Delete this profile?'),'LAYR','YesNo','Question') -ne 'Yes'){return}
     if($p.Id -eq $script:cfg.ActiveProfile){Switch-Profile $script:cfg.DefaultProfile}
     $script:cfg.Profiles=@($script:cfg.Profiles | Where-Object {$_.Id -ne $p.Id});Save-Config;Refresh-Studio
   }catch{$studioStatus.Text=$_.Exception.Message}
@@ -1794,7 +1794,7 @@ $pAuto.Add_Click({
   try{if($pAuto.Checked -and @($script:cfg.Profiles | Where-Object {$_.DeviceId}).Count -eq 0){$pAuto.Checked=$false;throw 'Bind at least one non-default profile first.'};if($pAuto.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force};$script:cfg.AutoProfile=$pAuto.Checked;Save-Config}catch{$studioStatus.Text=$_.Exception.Message}
 })
 $pExport.Add_Click({
-  $dlg=New-Object Windows.Forms.SaveFileDialog;$dlg.Filter='JSON (*.json)|*.json';$dlg.FileName='KeyRelay-profile.json'
+  $dlg=New-Object Windows.Forms.SaveFileDialog;$dlg.Filter='JSON (*.json)|*.json';$dlg.FileName='LAYR-profile.json'
   try{
     if($dlg.ShowDialog($studio) -eq 'OK'){
       Store-ActiveProfile;$p=Find-Profile $script:cfg.ActiveProfile
@@ -1887,7 +1887,7 @@ $aApply.Add_Click({
   try{
     Validate-ProfileRules @(Get-ShortcutRules $script:cfg.ShortcutRules) @(Get-FunctionRows $script:cfg.FunctionRows) $script:editAdv
     if($aEnabled.Checked -and @($script:editAdv | Where-Object {$_.Action -in @('Launch','Text','Macro')}).Count -gt 0){
-      if([Windows.Forms.MessageBox]::Show((L '進階動作可能啟動程式、輸入文字或截圖。請確認所有規則皆由你設定；快捷文字以本機明文儲存，請勿存放密碼。' 'Advanced actions may launch apps, type text or capture screens. Review every rule. Text is stored locally in plain text; do not store passwords.'),'KeyRelay','YesNo','Warning') -ne 'Yes'){return}
+      if([Windows.Forms.MessageBox]::Show((L '進階動作可能啟動程式、輸入文字或截圖。請確認所有規則皆由你設定；快捷文字以本機明文儲存，請勿存放密碼。' 'Advanced actions may launch apps, type text or capture screens. Review every rule. Text is stored locally in plain text; do not store passwords.'),'LAYR','YesNo','Warning') -ne 'Yes'){return}
     }
     if($aEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
     $script:cfg.AdvancedRules=@($script:editAdv);$script:cfg.AdvancedEnabled=$aEnabled.Checked;Save-Config
@@ -1906,7 +1906,7 @@ $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
 $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
 $sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'KeyRelay 3.5.0 Beta' 18 301 808 44
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.5.1 Beta' 18 301 808 44
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
 $sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -1917,7 +1917,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("KeyRelay 3.5.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.5.1 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null
 function Start-ReleaseCheck{
@@ -1933,7 +1933,7 @@ $sRefresh.Add_Click({Refresh-Diagnostics})
 $sCopy.Add_Click({if($sDiag.Text){[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製診斷。' 'Diagnostics copied.')}})
 $sSave.Add_Click({
   $script:cfg.Theme=[string]$sTheme.SelectedItem;$script:cfg.Language=[string]$sLanguage.SelectedItem;$script:cfg.AutoUpdate=$sAuto.Checked;Save-Config
-  $studioStatus.Text=(L '已儲存偏好，請重新開啟 KeyRelay。' 'Preferences saved. Restart KeyRelay.')
+  $studioStatus.Text=(L '已儲存偏好，請重新開啟 LAYR。' 'Preferences saved. Restart LAYR.')
 })
 $releaseTimer=New-Object Windows.Forms.Timer;$releaseTimer.Interval=250
 $releaseTimer.Add_Tick({
@@ -1943,7 +1943,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.5.0'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'KeyRelay',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.5.1'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })

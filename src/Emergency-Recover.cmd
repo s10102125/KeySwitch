@@ -2,7 +2,7 @@
 setlocal
 set "APP=%ProgramFiles%\KeySwitch\KeySwitch.ps1"
 if not exist "%APP%" (
-  echo KeySwitch is not installed.
+  echo LAYR is not installed.
   pause
   exit /b 1
 )

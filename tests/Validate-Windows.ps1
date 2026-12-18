@@ -207,7 +207,13 @@ try {
     & $compiler /nologo /target:winexe /platform:anycpu /optimize+ ("/out:$target") ("/win32icon:" + (Join-Path $src 'KeySwitch.ico')) ("/win32manifest:" + (Join-Path $src 'app.manifest')) /reference:System.Windows.Forms.dll (Join-Path $src 'Launcher.cs')
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $target)) { throw 'Launcher compilation failed' }
     $assembly = [Reflection.AssemblyName]::GetAssemblyName($target)
-    Write-Host "Managed launcher verified: $($assembly.Version)"
+    $version=(Get-Content -LiteralPath (Join-Path (Split-Path $src -Parent) 'VERSION') -Raw).Trim()
+    if($assembly.Version.ToString() -ne "$version.0"){throw 'Launcher version mismatch'}
+    $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($target)
+    if($info.ProductName -ne 'LAYR'){throw 'Launcher product brand mismatch'}
+    $icon=New-Object Drawing.Icon((Join-Path $src 'KeySwitch.ico'),(New-Object Drawing.Size(32,32)))
+    try{if($icon.Width -ne 32 -or $icon.Height -ne 32){throw '32px icon unavailable'}}finally{$icon.Dispose()}
+    Write-Host "Managed launcher verified: $($assembly.Version) | $($info.ProductName)"
     Write-Host 'Windows compile checks passed. No drivers loaded or installed.'
 } finally {
     Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue

@@ -5,11 +5,11 @@ using System.Reflection;
 using System.Security.Principal;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("KeyRelay")]
+[assembly: AssemblyTitle("LAYR")]
 [assembly: AssemblyDescription("Keyboard switching and customizable shortcuts")]
-[assembly: AssemblyProduct("KeyRelay")]
-[assembly: AssemblyVersion("3.5.0.0")]
-[assembly: AssemblyFileVersion("3.5.0.0")]
+[assembly: AssemblyProduct("LAYR")]
+[assembly: AssemblyVersion("3.5.1.0")]
+[assembly: AssemblyFileVersion("3.5.1.0")]
 
 internal static class Launcher
 {
@@ -22,7 +22,7 @@ internal static class Launcher
             if (args.Length == 1 && args[0] == "--recover") mode = " -Recover";
             else if (args.Length == 1 && args[0] == "--uninstall") mode = " -Uninstall";
             else if (args.Length != 0) throw new ArgumentException("不支援的啟動參數。");
-            if (mode == " -Uninstall" && MessageBox.Show("請先從系統匣選擇「恢復並離開」。確定移除 KeyRelay？", "KeySwitch", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (mode == " -Uninstall" && MessageBox.Show("請先從系統匣選擇「恢復並離開」。確定移除 LAYR？", "LAYR", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             WindowsPrincipal who = new WindowsPrincipal(WindowsIdentity.GetCurrent());
             if (!who.IsInRole(WindowsBuiltInRole.Administrator))
             {
@@ -35,7 +35,7 @@ internal static class Launcher
             string root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string folder = Path.Combine(root, "KeySwitch");
             string script = Path.Combine(folder, "KeySwitch.ps1");
-            if (!File.Exists(script)) throw new FileNotFoundException("找不到已安裝的 KeySwitch。請重新執行安裝。");
+            if (!File.Exists(script)) throw new FileNotFoundException("找不到已安裝的 LAYR。請重新執行安裝。");
             if ((File.GetAttributes(script) & FileAttributes.ReparsePoint) != 0 ||
                 (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidOperationException("安裝路徑安全檢查未通過。");
@@ -44,7 +44,7 @@ internal static class Launcher
                 try {
                     using (var m = System.Threading.Mutex.OpenExisting(@"Global\KeySwitch.UI.v1"))
                     {
-                        MessageBox.Show("KeyRelay 已在背景運作，請點選右下角系統匣的圖示。", "KeySwitch");
+                        MessageBox.Show("LAYR 已在背景運作，請點選右下角系統匣的圖示。", "LAYR");
                         return;
                     }
                 } catch (System.Threading.WaitHandleCannotBeOpenedException) { }
@@ -59,8 +59,8 @@ internal static class Launcher
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
-            if (ex.NativeErrorCode != 1223) MessageBox.Show("啟動失敗：" + ex.Message, "KeySwitch", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (ex.NativeErrorCode != 1223) MessageBox.Show("啟動失敗：" + ex.Message, "LAYR", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-        catch (Exception ex) { MessageBox.Show(ex.Message, "KeySwitch", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "LAYR", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 }
