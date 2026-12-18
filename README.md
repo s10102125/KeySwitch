@@ -2,7 +2,7 @@
 
 **Windows 11 鍵盤自動切換與一鍵全螢幕截圖工具**
 
-KeySwitch 是針對 HP Victus 15（HPQ8001 內建 PS/2 鍵盤）與 2.4 GHz USB 無線鍵盤接收器開發的桌面工具。希望在使用外接鍵盤時避免誤觸筆電鍵盤，並於拔除接收器後恢復內建鍵盤。
+KeySwitch 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
 **目前版本：v2.5.0 Beta** · Windows 11（x64） · 繁體中文
 
@@ -12,7 +12,27 @@ KeySwitch 是針對 HP Victus 15（HPQ8001 內建 PS/2 鍵盤）與 2.4 GHz USB 
 
 **[下載 KeySwitch v2.5.0 Beta（ZIP）](downloads/KeySwitch-v2.5.0-HP-Beta.zip?raw=true)**
 
-[完整繁中使用說明](src/使用說明.txt) · [下載檔 SHA-256](downloads/SHA256SUMS.txt)
+[完整繁中使用說明](src/使用說明.txt) · [版本日誌](CHANGELOG.md) · [下載檔 SHA-256](downloads/SHA256SUMS.txt)
+
+## 裝置相容性
+
+**主要開發目標：HP Victus 15 + HPQ8001 內建鍵盤 + 宏晉 HJ-821 2.4 GHz USB 無線鍵盤。**
+
+HP Victus 15 是開發者的主要使用裝置，也是修正與回歸測試的第一優先。此目標並不代表其他 Victus 15 子型號使用相同硬體，也不代表已通過所有實機測試。
+
+| 裝置／情境 | 內建鍵盤自動屏蔽 | 截圖快捷鍵 |
+| --- | --- | --- |
+| HP Victus 15，HPQ8001，2.4 GHz USB 接收器 | 主要開發目標；Beta，待完整實機驗證 | Beta |
+| 其他配備 HPQ8001 的 HP 筆電 | 可能符合辨識條件，未驗證，不保證相容 | Beta |
+| ASUS、Acer、Lenovo、Dell、MSI 等其他品牌或非 HPQ8001 裝置 | **尚未支援**；不會嘗試任意停用裝置 | 可單獨試用，不需安裝過濾驅動 |
+| Windows 11 x64 桌上型電腦 | 不適用 | 可單獨試用 |
+| Windows 10／ARM64 | 尚未驗證 | 尚未驗證 |
+
+目前的屏蔽程式僅允許 `ACPI\HPQ8001\…` 或 `ACPI\VEN_HPQ&DEV_8001\…`，並要求外接 USB 鍵盤、唯一的內建鍵盤辨識及安全驗證。不同品牌、型號，甚至同系列的不同批次，都可能使用不同的 PS/2、USB HID 或 I²C HID 介面。**非 HPQ8001 裝置不要安裝 Interception 來試用屏蔽功能。**
+
+截圖功能使用 Windows 全域快捷鍵，與筆電品牌無直接關係；仍受 Windows 版本、快捷鍵衝突與受保護畫面限制。「只在接收器連接時啟用」是依 USB 裝置存在與否開關快捷鍵，並非逐把鍵盤重映射。接收器插著時，工具也未必能得知無線鍵盤電源或電量。
+
+未來新增品牌支援時，將另外記錄已驗證的型號、辨識條件及限制；不能以品牌名稱判斷是否安全停用鍵盤。
 
 ## 功能
 
@@ -49,6 +69,8 @@ KeySwitch 是針對 HP Victus 15（HPQ8001 內建 PS/2 鍵盤）與 2.4 GHz USB 
 
 ## 版本紀錄
 
+完整歷史與各版新增、修正、相容性影響請見 [CHANGELOG.md](CHANGELOG.md)。
+
 | 版本 | 變更 |
 | --- | --- |
 | 2.5.0 | Win + 自訂截圖鍵直接儲存 PNG，保留原快捷鍵設定，新增測試儲存 |
@@ -62,6 +84,7 @@ KeySwitch 是針對 HP Victus 15（HPQ8001 內建 PS/2 鍵盤）與 2.4 GHz USB 
 - `src/`：完整 C#、PowerShell 與 Windows 安裝命令。
 - `downloads/`：最新版安裝 ZIP 與檔案校驗碼。
 - `tests/`：Windows 語法、編譯與 PNG 儲存檢查；不會安裝驅動、啟動工具或更改系統設定。
+- 每次發布新版本前，須更新版本日誌、有影響的相容性標註、版本號、下載連結及檔案校驗碼，並記錄測試狀態。HP Victus 15／HPQ8001 的既有功能為主要回歸測試目標；若未實機驗證，須如實標註。
 
 ## 參考
 
