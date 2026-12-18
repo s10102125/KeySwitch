@@ -1,4 +1,4 @@
-﻿// LAYR 3.5.3 experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 3.5.4 experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -13,6 +13,12 @@ using System.Threading.Tasks;
 
 namespace KeySwitch23
 {
+    public sealed class RecoveryNotification {
+        public int Serial {get;private set;}
+        public string Title {get;private set;}
+        public string Detail {get;private set;}
+        public RecoveryNotification(int serial,string title,string detail){Serial=serial;Title=title;Detail=detail;}
+    }
     public sealed class HpInputFilter
     {
         private readonly string dll, internalId, externalId, externalKind, pauseFile, usbVidPid;
@@ -20,6 +26,23 @@ namespace KeySwitch23
         private string[] bluetoothHardware = new string[0];
         private volatile bool stop, running, blocked;
         private volatile bool awaitingProof;
+        private bool recoveryPending, externalConnected, externalSeen;
+        private int noticeSerial;
+        private volatile RecoveryNotification notification;
+        public RecoveryNotification Notification {get{return notification;}}
+        // Pure message construction, independently tested without a driver.
+        public static RecoveryNotification RecoveryMessage(int serial,string reason,bool released){
+            if(!released)return new RecoveryNotification(serial,"內建鍵盤恢復未確認","請使用緊急恢復或重新開機。");
+            string title=reason=="usb-missing"?"外接鍵盤已斷開":reason=="bluetooth-unconfirmed"?"藍牙鍵盤未確認連線":reason=="pause"?"已暫停鍵盤屏蔽":"裝置連線已變更";
+            return new RecoveryNotification(serial,title,"LAYR 已解除內建鍵盤輸入屏蔽。");
+        }
+        private void PublishRecovery(string reason){
+            if(!recoveryPending)return;
+            recoveryPending=false;notification=RecoveryMessage(++noticeSerial,reason,true);
+        }
+        private void PublishFailure(){
+            recoveryPending=false;notification=RecoveryMessage(++noticeSerial,"failure",false);
+        }
         private int deviceRevision;
         public bool IsAwaitingProof { get { return awaitingProof; } }
         // The UI increments this on WM_DEVICECHANGE; the worker owns the driver context.
@@ -45,7 +68,7 @@ namespace KeySwitch23
         public void Start()
         {
             if(running)throw new InvalidOperationException("已經執行中。");
-            stop=false;running=true;
+            stop=false;running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notification=null;noticeSerial=0;
             worker=new Thread(Run);worker.IsBackground=true;worker.Name="KeySwitch HP keyboard filter";worker.Start();
         }
         public void RequestStop(){stop=true;}
@@ -54,10 +77,11 @@ namespace KeySwitch23
         private static bool Eq(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
         private bool ValidSnapshot(KeySwitch22.KeyboardInfo[] devices)
         {
-            bool a=false,b=false;
+            bool a=false,b=false;externalConnected=false;externalSeen=false;
             foreach(var d in devices)
             {
                 if(Eq(d.InstanceId,internalId)&&d.Kind=="Internal"&&d.Problem==0)a=true;
+                if(Eq(d.InstanceId,externalId)&&d.Kind==externalKind)externalSeen=true;
                 if(Eq(d.InstanceId,externalId)&&d.Kind==externalKind&&d.Connected){
                     if(externalKind=="Bluetooth") {
                         if(bluetoothContainer!=Guid.Empty && bluetoothContainer!=d.ContainerId)return false;
@@ -66,7 +90,7 @@ namespace KeySwitch23
                     b=true;
                 }
             }
-            return a&&b;
+            externalConnected=b;return a&&b;
         }
         static bool IsHpInstance(string s)
         {
@@ -124,9 +148,11 @@ namespace KeySwitch23
         }
         void Release(Api api,ref IntPtr context,ref int target)
         {
+            bool wasProtected=blocked||awaitingProof;
             blocked=false;awaitingProof=false;
             if(context==IntPtr.Zero)return;
             try {
+              try {
                 if(target>0){
                     int chosen=target;
                     Api.Predicate only=delegate(int d){return d==chosen?1:0;};
@@ -146,6 +172,9 @@ namespace KeySwitch23
             } finally {
                 api.Destroy(context);context=IntPtr.Zero;target=0;
             }
+              // Set only when release and context destruction both returned successfully.
+              if(wasProtected)recoveryPending=true;
+            }catch{PublishFailure();throw;}
         }
         private void Run()
         {
@@ -187,6 +216,7 @@ namespace KeySwitch23
                                 Release(api,ref context,ref target);
                                 proofKey=-1;proofDeadline=0;
                             }
+                            if(!valid)PublishRecovery(externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
                             // Slow safety fallback even if USB notifications are not delivered.
                             nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
                         }
@@ -197,7 +227,7 @@ namespace KeySwitch23
                         throw new TimeoutException("裝置檢查逾時，已解除屏蔽。");
                     }
                     if(context!=IntPtr.Zero && !LiveBluetooth()){
-                        valid=false;Release(api,ref context,ref target);proofKey=-1;proofDeadline=0;lastSafe=-10000;nextProbe=now;
+                        valid=false;Release(api,ref context,ref target);PublishRecovery("bluetooth-unconfirmed");proofKey=-1;proofDeadline=0;lastSafe=-10000;nextProbe=now;
                     }
                     if(context!=IntPtr.Zero && (!valid||now-lastSafe>2100)){
                         Release(api,ref context,ref target);
@@ -259,7 +289,7 @@ namespace KeySwitch23
                                 status="外接鍵盤已確認連接・等候實際內建按鍵訊號驗證";
                             }
                         }else{
-                            awaitingProof=false;blocked=true;proofDeadline=0;provedInSession=true;
+                            awaitingProof=false;blocked=true;proofDeadline=0;provedInSession=true;recoveryPending=false;
                             status=String.Format("外接鍵盤已確認連接・HP 內建鍵盤屏蔽中 (0x{0:X4})",accepted);
                         }
                     }
@@ -286,7 +316,7 @@ namespace KeySwitch23
                                         if((state&1)==0)proofKey=code;
                                         else if(proofKey==code){
                                             proofKey=-1;proofDeadline=0;awaitingProof=false;
-                                            blocked=true;provedInSession=true;
+                                            blocked=true;provedInSession=true;recoveryPending=false;
                                             status="外接鍵盤已確認連接・已驗證內建鍵盤實際輸入屏蔽";
                                         }
                                     }
@@ -303,7 +333,7 @@ namespace KeySwitch23
             }catch(Exception e){status="屏蔽已停止："+e.GetBaseException().Message;}
             finally
             {
-                if(api!=null){try{Release(api,ref context,ref target);}catch{status="解除屏蔽未確認，請重新開機並移除驅動。";}api.Dispose();}
+                if(api!=null){try{Release(api,ref context,ref target);PublishRecovery(StopRequested()?"pause":"device-check");}catch{status="解除屏蔽未確認，請重新開機並移除驅動。";PublishFailure();}api.Dispose();}
                 if(stroke!=IntPtr.Zero)Marshal.FreeHGlobal(stroke);
                 blocked=false;awaitingProof=false;running=false;
             }

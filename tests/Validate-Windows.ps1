@@ -62,6 +62,18 @@ if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(65,8,0,$true,$true) -ne 0 -o
    [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$false,$true) -ne 0 -or
    [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,0,$true,$false) -ne 0){throw 'Screenshot routing safety gate regression'}
 Write-Host 'Exact Insert / Win+Insert routing passed (synthetic input, no hooks installed).'
+if([KeySwitch21.HotkeyWindow]::SnippingHookAction(45,0,0,$true,$true) -ne 3 -or
+   [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,8,0,$true,$true) -ne 2 -or
+   [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,1,0,$true,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,0,16,$true,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,0,0,$false,$true) -ne 0){throw 'Native snip routing regression'}
+if(([KeySwitch21.HotkeyWindow]::NativeSnipKeys() -join ',') -ne '91,16,83,83,16,91'){throw 'Native Snipping Tool shortcut regression'}
+$usbNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(1,'usb-missing',$true)
+$btNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(2,'bluetooth-unconfirmed',$true)
+$failureNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(3,'failure',$false)
+if($usbNotice.Serial -ne 1 -or $btNotice.Serial -ne 2 -or $failureNotice.Serial -ne 3 -or $usbNotice.Title -eq $btNotice.Title -or $usbNotice.Detail -eq $failureNotice.Detail -or $failureNotice.Title -eq $usbNotice.Title){throw 'Recovery notification safety message regression'}
+Write-Host 'Native Snipping Tool routing, fixed shortcut and distinct recovery/failure notice construction passed.'
+
 
 # Function-row calibration validation. No native keyboard hooks are installed by these tests.
 function FnRule([uint32]$key,[uint32]$returnKey,[string]$action){
@@ -143,6 +155,10 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
       $preset=@(New-CapturePair @(Rule 45 0 'Mute';Rule 45 8 'Clipboard';Rule 114 2 'Calculator'))
       if($preset.Count -ne 3 -or @($preset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 0 -and $_.Action -eq 'Clipboard'}).Count -ne 1 -or @($preset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 8 -and $_.Action -eq 'Save'}).Count -ne 1 -or @($preset | Where-Object {$_.Key -eq 114 -and $_.Modifiers -eq 2 -and $_.Action -eq 'Calculator'}).Count -ne 1){throw 'Capture pair preset changed unrelated rules'}
       if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]$preset)){throw 'Capture preset invalid'}
+      $nativePreset=@(New-CapturePair $preset 'Snip')
+      if($nativePreset.Count -ne 3 -or @($nativePreset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 0 -and $_.Action -eq 'Snip'}).Count -ne 1 -or @($nativePreset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 8 -and $_.Action -eq 'Save'}).Count -ne 1 -or @($nativePreset | Where-Object {$_.Key -eq 114 -and $_.Modifiers -eq 2 -and $_.Action -eq 'Calculator'}).Count -ne 1){throw 'Native capture preset changed unrelated rules'}
+      if($pairMenu.Items.Count -ne 2){throw 'Capture modes menu missing'}
+
       $toast=New-Object KeySwitch21.ScreenshotToast
       try{if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}}finally{$toast.Dispose()}
       Write-Host 'Screenshot preset and non-activating toast controls verified.'

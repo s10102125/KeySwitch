@@ -273,11 +273,12 @@ $script:armed=$false
 $script:baseline=$null
 $script:filter=$null
 $script:filterLast=''
+$script:filterNoticeSerial=0
 $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.5.3 Beta | 鍵盤管理'
+$f.Text='LAYR 3.5.4 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -324,7 +325,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.5.3 Beta' 627 26 125 26
+$ver=Label '3.5.4 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -601,7 +602,7 @@ namespace KeySwitch21 {
     readonly IntPtr target;
     readonly int generation;
     readonly bool probe;
-    readonly bool screenshotPair, screenshotClipboard;
+    readonly bool screenshotPair, screenshotClipboard, screenshotSnip;
     readonly HookProc callback;
     readonly System.Threading.ManualResetEvent ready=new System.Threading.ManualResetEvent(false);
     readonly System.Threading.Thread thread;
@@ -611,8 +612,8 @@ namespace KeySwitch21 {
     internal void Beat(){System.Threading.Interlocked.Exchange(ref heartbeat,Stopwatch.GetTimestamp());}
     bool Fresh(){return Stopwatch.GetTimestamp()-System.Threading.Interlocked.Read(ref heartbeat)<Stopwatch.Frequency*3/2;}
     uint threadId;
-    internal FunctionRowHook(FunctionRowRule[] rows,IntPtr target,int generation,bool probe=false,bool screenshotPair=false,bool screenshotClipboard=false) {
-      this.target=target;this.generation=generation;this.probe=probe;this.screenshotPair=screenshotPair;this.screenshotClipboard=screenshotClipboard;
+    internal FunctionRowHook(FunctionRowRule[] rows,IntPtr target,int generation,bool probe=false,bool screenshotPair=false,bool screenshotClipboard=false,bool screenshotSnip=false) {
+      this.target=target;this.generation=generation;this.probe=probe;this.screenshotPair=screenshotPair;this.screenshotClipboard=screenshotClipboard;this.screenshotSnip=screenshotSnip;
       if(screenshotPair)keys.Add(45);
       else if(probe){for(uint k=112;k<=183;k++)if(IsCandidate(k))keys.Add(k);}
       else foreach(var r in rows){keys.Add(r.Key);keys.Add(r.ReturnKey);}
@@ -644,10 +645,11 @@ namespace KeySwitch21 {
       if(GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0)mods|=8;
       return mods;
     }
-    internal static int ScreenshotAction(uint key,uint mods,uint flags,bool clipboard,bool save){
+    internal static int ScreenshotAction(uint key,uint mods,uint flags,bool clipboard,bool save,bool snip=false){
       if(key!=45||(flags&0x32)!=0)return 0; // Ignore injected/Alt events.
       if(mods==8&&save)return 2;
       if(mods==0&&clipboard)return 1;
+      if(mods==0&&snip)return 3;
       return 0;
     }
     internal static bool IsCandidate(uint key){return (key>=112&&key<=135)||(key>=166&&key<=183);}
@@ -674,7 +676,7 @@ namespace KeySwitch21 {
                 // Only the configured Insert screenshot pair bypasses MOD_WIN registration.
                 // Preserve all unrelated key combinations, do not inspect characters or intercept Win itself.
                 if(screenshotPair){
-                  int action=ScreenshotAction(key,ExactModifiers(),data.Flags,screenshotClipboard,true);
+                  int action=ScreenshotAction(key,ExactModifiers(),data.Flags,screenshotClipboard,true,screenshotSnip);
                   if(action!=0&&PostMessage(target,WM_SCREENSHOT,new IntPtr(action),new IntPtr(generation))){
                     held.Add(key);return new IntPtr(1);
                   }
@@ -764,7 +766,7 @@ namespace KeySwitch21 {
   }
   // Lightweight no-focus screenshot feedback. Only shown after an explicit capture.
   public sealed class ScreenshotToast : Form {
-    readonly Label heading,detail;
+    readonly Label mark,heading,detail;
     readonly Button folder,close;
     readonly System.Windows.Forms.Timer timer;
     string output;
@@ -773,7 +775,7 @@ namespace KeySwitch21 {
       StartPosition=FormStartPosition.Manual;ClientSize=new Size(360,116);AutoScaleMode=AutoScaleMode.Dpi;
       BackColor=Color.FromArgb(30,30,32);ForeColor=Color.White;
       Font=new Font("Microsoft JhengHei UI",9F);
-      var mark=new Label{Text="LAYR  /  截圖",ForeColor=Color.FromArgb(180,180,183),Location=new Point(17,8),Size=new Size(285,18)};
+      mark=new Label{Text="LAYR  /  截圖",ForeColor=Color.FromArgb(180,180,183),Location=new Point(17,8),Size=new Size(285,18)};
       heading=new Label{Location=new Point(17,29),Size=new Size(306,25),Font=new Font("Microsoft JhengHei UI",12F,FontStyle.Bold)};
       detail=new Label{Location=new Point(17,58),Size=new Size(326,27),AutoEllipsis=true,ForeColor=Color.FromArgb(221,220,218)};
       folder=new Button{Text="開啟資料夾",Location=new Point(17,86),Size=new Size(113,24),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(55,55,58),ForeColor=Color.White};
@@ -789,15 +791,23 @@ namespace KeySwitch21 {
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;return p;}}
     public void Dismiss(){timer.Stop();Hide();}
     public void Present(bool ok,bool save,string path,string error){
+      mark.Text="LAYR  /  截圖";
       output=ok&&save?path:null;
       heading.Text=ok?(save?"截圖已儲存":"已複製到剪貼簿"):"截圖失敗";
       detail.Text=ok?(save?(path??""):"可使用 Ctrl + V 貼上圖片"):(error??"");
       bool canOpen=ok&&save;folder.Visible=canOpen;
       heightAdjust(canOpen);
+      ShowAtCorner(ok?(save?5000:3000):7500);
+    }
+    public void PresentStatus(string category,string title,string message){
+      mark.Text="LAYR  /  "+category;output=null;heading.Text=title;detail.Text=message;folder.Visible=false;
+      ClientSize=new Size(360,98);ShowAtCorner(5000);
+    }
+    void ShowAtCorner(int duration){
       Rectangle area=Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
       Location=new Point(Math.Max(area.Left,area.Right-Width-12),Math.Max(area.Top,area.Bottom-Height-12));
       if(!Visible)Show();
-      timer.Stop();timer.Interval=ok?(save?5000:3000):7500;timer.Start();
+      timer.Stop();timer.Interval=duration;timer.Start();
     }
     void heightAdjust(bool saved){ClientSize=new Size(360,saved?116:92);}
     protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
@@ -828,6 +838,7 @@ namespace KeySwitch21 {
     FunctionRowHook fnHook, probeHook, screenshotHook;
     int screenshotGeneration, screenshotCount;
     public static int ScreenshotHookAction(uint key,uint mods,uint flags,bool clipboard,bool save){return FunctionRowHook.ScreenshotAction(key,mods,flags,clipboard,save);}
+    public static int SnippingHookAction(uint key,uint mods,uint flags,bool snip,bool save){return FunctionRowHook.ScreenshotAction(key,mods,flags,false,save,snip);}
     [DllImport("user32.dll")] static extern int GetMessageTime();
     public void FunctionHeartbeat(){if(fnHook!=null)fnHook.Beat();if(screenshotHook!=null)screenshotHook.Beat();advancedHeartbeat=Stopwatch.GetTimestamp();}
     CaptureBox probePlain, probeReturn;
@@ -1074,18 +1085,19 @@ namespace KeySwitch21 {
       if(invalid!=null){LastReport=invalid;return false;}
       int id=0x4B60;
       var bad=new List<string>();
-      bool pairSave=false,pairClipboard=false;
+      bool pairSave=false,pairClipboard=false,pairSnip=false;
       foreach(var r in rules){
         if(r.Key==45&&r.Modifiers==8&&r.Action=="Save")pairSave=true;
         if(r.Key==45&&r.Modifiers==0&&r.Action=="Clipboard")pairClipboard=true;
+        if(r.Key==45&&r.Modifiers==0&&r.Action=="Snip")pairSnip=true;
       }
       if(pairSave){
-        screenshotHook=new FunctionRowHook(new FunctionRowRule[0],Handle,screenshotGeneration,false,true,pairClipboard);
-        if(screenshotHook.StartOK()){screenshotCount=pairClipboard?2:1;screenshotHook.Beat();}
+        screenshotHook=new FunctionRowHook(new FunctionRowRule[0],Handle,screenshotGeneration,false,true,pairClipboard,pairSnip);
+        if(screenshotHook.StartOK()){screenshotCount=(pairClipboard||pairSnip)?2:1;screenshotHook.Beat();}
         else {StopScreenshotPair();} // Native registration remains a best-effort fallback.
       }
       foreach(var r in rules) {
-        if(screenshotHook!=null&&r.Key==45&&((r.Modifiers==8&&r.Action=="Save")||(pairClipboard&&r.Modifiers==0&&r.Action=="Clipboard")))continue;
+        if(screenshotHook!=null&&r.Key==45&&((r.Modifiers==8&&r.Action=="Save")||(pairClipboard&&r.Modifiers==0&&r.Action=="Clipboard")||(pairSnip&&r.Modifiers==0&&r.Action=="Snip")))continue;
         if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))active.Add(id,new ShortcutRule{Key=r.Key,Modifiers=r.Modifiers,Action=r.Action});
         else bad.Add(Describe(r.Key,r.Modifiers)+"（"+Marshal.GetLastWin32Error().ToString()+"）");
         id++;
@@ -1101,7 +1113,7 @@ namespace KeySwitch21 {
       screenshotCount=0;
     }
     public void Stop() {
-      StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
+      CancelSnippingTool();StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
     }
@@ -1145,7 +1157,7 @@ namespace KeySwitch21 {
       switch(action) {
         case "Clipboard": if(!Capture())throw new InvalidOperationException(LastCaptureError);break;
         case "Save": if(!SaveCapture())throw new InvalidOperationException(LastCaptureError);break;
-        case "Snip": Process.Start("ms-screenclip:");break;
+        case "Snip": QueueSnippingTool();break;
         case "VolumeUp": AppCommand(10);break;
         case "VolumeDown": AppCommand(9);break;
         case "Mute": AppCommand(8);break;
@@ -1189,6 +1201,45 @@ namespace KeySwitch21 {
       }
       throw new IOException("無法建立唯一的截圖檔名。");
     }
+    // Invoke the documented Windows Win+Shift+S shortcut, not an unsupported clipboard callback.
+    // Wait until physical modifiers are released, then send only this fixed six-event sequence.
+    static System.Windows.Forms.Timer snipTimer;
+    static long snipRequested;
+    static IntPtr snipTarget;
+    static Input SnipKey(ushort vk,bool up){
+      Input input=new Input();input.Type=1;input.Data.Keyboard.Vk=vk;
+      input.Data.Keyboard.Flags=(up?2u:0u)|(vk==91?1u:0u);return input;
+    }
+    public static ushort[] NativeSnipKeys(){return new ushort[]{91,16,83,83,16,91};}
+    static void CancelSnippingTool(){if(snipTimer!=null)snipTimer.Stop();snipTarget=IntPtr.Zero;}
+    static void QueueSnippingTool(){
+      HideCaptureFeedback();snipRequested=ClockMs();snipTarget=GetForegroundWindow();
+      if(snipTimer==null){
+        snipTimer=new System.Windows.Forms.Timer();snipTimer.Interval=40;
+        snipTimer.Tick+=delegate{
+          if(snipTarget==IntPtr.Zero||GetForegroundWindow()!=snipTarget||ClockMs()-snipRequested>1800){
+            CancelSnippingTool();ShowDeviceFeedback("剪取工具","未啟動","請放開修飾鍵後重試。");return;
+          }
+          if(FunctionRowHook.ModifiersDown()||GetAsyncKeyState(83)<0||GetAsyncKeyState(45)<0)return;
+          CancelSnippingTool();HideCaptureFeedback();
+          try{
+            var keys=NativeSnipKeys();
+            var inputs=new Input[keys.Length];
+            for(int i=0;i<keys.Length;i++)inputs[i]=SnipKey(keys[i],i>=3);
+            uint sent=SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)));
+            if(sent!=(uint)inputs.Length){
+              // Release only the modifiers pressed by this attempted injection.
+              if(sent>=3&&sent<4)SendInput(1,new[]{SnipKey(83,true)},Marshal.SizeOf(typeof(Input)));
+              if(sent>=2&&sent<5)SendInput(1,new[]{SnipKey(16,true)},Marshal.SizeOf(typeof(Input)));
+              if(sent>=1&&sent<6)SendInput(1,new[]{SnipKey(91,true)},Marshal.SizeOf(typeof(Input)));
+              throw new InvalidOperationException("Windows 未接受剪取工具快捷鍵。");
+            }
+          }catch(Exception e){ShowDeviceFeedback("剪取工具","啟動未確認",e.Message);}
+          // Native Snipping Tool handles capture, notification, editing and its automatic save setting.
+        };
+      }
+      snipTimer.Start();
+    }
     static ScreenshotToast feedback;
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
     static void HideCaptureFeedback(){
@@ -1199,6 +1250,12 @@ namespace KeySwitch21 {
         if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
         feedback.Present(ok,save,LastSavedPath,LastCaptureError);
       }catch{} // Notification failure must never turn a successful capture into an error.
+    }
+    public static bool ShowDeviceFeedback(string category,string title,string message){
+      try{
+        if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
+        feedback.PresentStatus(category,title,message);return true;
+      }catch{return false;}
     }
     public static bool Capture() { return CaptureCore(false); }
     public static bool SaveCapture() { return CaptureCore(true); }
@@ -1243,6 +1300,7 @@ namespace KeySwitch21 {
           int action=m.WParam.ToInt32();
           if(action==1)Capture();
           else if(action==2)SaveCapture();
+          else if(action==3)QueueSnippingTool();
         }
         return;
       }
@@ -1283,7 +1341,7 @@ namespace KeySwitch21 {
       }
       base.WndProc(ref m);
     }
-    public void Dispose() { Stop();gestureTimer.Dispose();if(feedback!=null){feedback.Dispose();feedback=null;}DestroyHandle(); }
+    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(feedback!=null){feedback.Dispose();feedback=null;}DestroyHandle(); }
   }
 }
 '@
@@ -1832,23 +1890,30 @@ function Validate-ProfileRules($normal,$fnrows,$advanced){
   $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnrows),[KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
   $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@($advanced),[KeySwitch21.ShortcutRule[]]@($normal),[KeySwitch21.FunctionRowRule[]]@($fnrows));if($issue){throw $issue}
 }
-function New-CapturePair($source){
+function New-CapturePair($source,[string]$mode='Clipboard'){
+  if($mode -notin @('Clipboard','Snip')){throw 'Unsupported capture preset.'}
   $rest=@(Get-ShortcutRules $source | Where-Object {!($_.Key -eq 45 -and $_.Modifiers -in @(0,8))})
-  $copy=New-Object KeySwitch21.ShortcutRule;$copy.Key=45;$copy.Modifiers=0;$copy.Action='Clipboard'
+  $copy=New-Object KeySwitch21.ShortcutRule;$copy.Key=45;$copy.Modifiers=0;$copy.Action=$mode
   $save=New-Object KeySwitch21.ShortcutRule;$save.Key=45;$save.Modifiers=8;$save.Action='Save'
   @($rest)+@($copy,$save)
 }
-$vPair.Add_Click({
+function Apply-CapturePair([string]$mode){
   try{
     $normal=@(Get-ShortcutRules $script:cfg.ShortcutRules)
-    $conflicts=@($normal | Where-Object {$_.Key -eq 45 -and (($_.Modifiers -eq 0 -and $_.Action -ne 'Clipboard') -or ($_.Modifiers -eq 8 -and $_.Action -ne 'Save'))})
+    $conflicts=@($normal | Where-Object {$_.Key -eq 45 -and (($_.Modifiers -eq 0 -and $_.Action -ne $mode) -or ($_.Modifiers -eq 8 -and $_.Action -ne 'Save'))})
     if($conflicts.Count -gt 0 -and [Windows.Forms.MessageBox]::Show('要替換既有 Ins 或 Win + Ins 規則嗎？其餘規則會保留。','LAYR','YesNo','Question') -ne 'Yes'){return}
-    $next=@(New-CapturePair $normal)
+    $next=@(New-CapturePair $normal $mode)
     Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
     $script:cfg.ShortcutRules=$next;$script:cfg.ShortcutsEnabled=$true
-    Save-Config;Refresh-Visual;$studioStatus.Text=(L '已設定 Ins 複製／Win + Ins 儲存；完成後生效。' 'Ins copies; Win + Ins saves. Close Studio to apply.')
+    Save-Config;Refresh-Visual;$studioStatus.Text=if($mode -eq 'Snip'){L 'Ins 開啟剪取工具／Win + Ins 儲存全螢幕；完成後生效。' 'Ins opens Snipping Tool; Win + Ins saves full screen.'}else{L '已設定 Ins 複製／Win + Ins 儲存；完成後生效。' 'Ins copies; Win + Ins saves. Close Studio to apply.'}
   }catch{$studioStatus.Text=$_.Exception.Message}
-})
+}
+$pairMenu=New-Object Windows.Forms.ContextMenuStrip
+$nativePair=$pairMenu.Items.Add((L 'Ins 剪取工具／Win + Ins 直接存檔' 'Ins Snipping Tool / Win + Ins save'))
+$directPair=$pairMenu.Items.Add((L 'Ins 全螢幕複製／Win + Ins 直接存檔' 'Ins copy full screen / Win + Ins save'))
+$nativePair.Add_Click({Apply-CapturePair 'Snip'})
+$directPair.Add_Click({Apply-CapturePair 'Clipboard'})
+$vPair.Add_Click({$pairMenu.Show($vPair,(New-Object Drawing.Point(0,$vPair.Height)))})
 $vSave.Add_Click({
   try{
     if(!$vCapture.CapturedKey){throw 'Select or capture a key first.'}
@@ -2042,7 +2107,7 @@ $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
 $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
 $sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.5.3 Beta' 18 301 808 44
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.5.4 Beta' 18 301 808 44
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
 $sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2053,7 +2118,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.5.3 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.5.4 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null
 function Start-ReleaseCheck{
@@ -2079,7 +2144,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.5.3'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.5.4'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })
@@ -2248,6 +2313,16 @@ function Pause-UI([switch]$All){
     if($All){State '已要求解除輸入屏蔽，功能列反轉已暫停。'}else{State '已要求解除輸入屏蔽。'}
   }catch{State "恢復未確認：$($_.Exception.Message)";Show-Window}
 }
+function Show-FilterNotice{
+  if(!$script:filter){return}
+  $notice=$script:filter.Notification
+  if($notice -and $notice.Serial -ne $script:filterNoticeSerial){
+    $script:filterNoticeSerial=$notice.Serial
+    $shown=$false
+    if($script:shotHelper){$shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail)}
+    if(!$shown){$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,[Windows.Forms.ToolTipIcon]::Info)}
+  }
+}
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=120
 $timer.Add_Tick({
@@ -2262,12 +2337,14 @@ $timer.Add_Tick({
     if($script:filter){$script:filter.NotifyDeviceChange()}
   }
   if(!$script:filter){return}
+  Show-FilterNotice
   $message=$script:filter.Status
   if($message -ne $script:filterLast){
     $script:filterLast=$message;State $message
     if($script:filter.IsAwaitingProof -and $message -like "*15 秒*"){Show-Window;[void]$test.Focus()}
   }
   if(!$script:filter.IsRunning){
+    Show-FilterNotice
     $script:armed=$false;$script:cfg.Armed=$false
     $script:filter=$null
     try{Save-Config}catch{}
@@ -2308,7 +2385,7 @@ $bArm.Add_Click({
     Save-Config
     Remove-Item -LiteralPath $pause -Force -ErrorAction SilentlyContinue
     if(Test-Path -LiteralPath $pause){throw '無法解除暫停旗標。'}
-    $script:filter=$session;$script:filterLast=''
+    $script:filter=$session;$script:filterLast='';$script:filterNoticeSerial=0
     $session.Start();$script:armed=$true
     $test.Clear()
     State '正在檢查過濾驅動及指定鍵盤…'
@@ -2352,7 +2429,7 @@ try{
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $profileTimer.Stop();$profileTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$studio.Dispose()
-  $shotForm.Dispose();$fnForm.Dispose()
+  $shotForm.Dispose();$fnForm.Dispose();$pairMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
   try{With-Lock {Restore-Inner}}catch{Log "Final recovery error: $_"}

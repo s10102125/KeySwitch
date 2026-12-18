@@ -8,9 +8,9 @@ if(!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principa
   exit
 }
 Add-Type -AssemblyName System.Windows.Forms
-function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 3.5.3','OK',$kind) | Out-Null}
+function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 3.5.4','OK',$kind) | Out-Null}
 try{
-  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 3.5.3？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 3.5.3','YesNo','Question') -ne 'Yes'){exit}
+  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 3.5.4？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 3.5.4','YesNo','Question') -ne 'Yes'){exit}
   try{
     $running=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1')
     $running.Dispose()
@@ -52,7 +52,7 @@ try{
   if($compiled){
     # Check the compiled file is a managed .NET assembly before installing it.
     $name=[Reflection.AssemblyName]::GetAssemblyName($stage)
-    if($name.Version.ToString() -ne '3.5.3.0'){throw '編譯後版本檢查失敗。'}
+    if($name.Version.ToString() -ne '3.5.4.0'){throw '編譯後版本檢查失敗。'}
     Move-Item -LiteralPath $stage -Destination (Join-Path $dir 'KeySwitch.exe') -Force
   }else{
     if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}
@@ -76,7 +76,7 @@ try{
   $uninstall='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KeySwitch'
   $null=New-Item -Path $uninstall -Force
   $uninstallCommand=if($compiled){'"'+(Join-Path $dir 'KeySwitch.exe')+'" --uninstall'}else{'"'+$ps+'" -NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $dir 'KeySwitch.ps1')+'" -Uninstall'}
-  foreach($property in @{DisplayName='LAYR';DisplayVersion='3.5.3 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
+  foreach($property in @{DisplayName='LAYR';DisplayVersion='3.5.4 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
     $null=New-ItemProperty -Path $uninstall -Name $property.Key -Value $property.Value -PropertyType String -Force
   }
   $null=New-ItemProperty -Path $uninstall -Name 'NoModify' -Value 1 -PropertyType DWord -Force
