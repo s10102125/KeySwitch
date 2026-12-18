@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -15,6 +16,9 @@ namespace KeySwitch22
         public string Class { get { return "Keyboard"; } }
         public string Kind { get; set; }
         public int Problem { get; set; }
+        public Guid ContainerId { get; set; }
+        public string[] HardwareIds { get; set; }
+        public bool Connected { get { return Problem==0 && (Kind=="USB" || (Kind=="Bluetooth" && DeviceProbe.BluetoothConnected(ContainerId))); } }
     }
     public static class DeviceProbe
     {
@@ -22,6 +26,52 @@ namespace KeySwitch22
         const uint DIGCF_PRESENT = 2, DN_HAS_PROBLEM = 0x400;
         const int ERROR_NO_MORE_ITEMS = 259;
         const uint CR_NO_SUCH_DEVNODE = 0x0D;
+        // Only a fresh positive Windows AssociationEndpoint status is accepted.
+        static readonly object BluetoothLock = new object();
+        static HashSet<Guid> bluetooth = new HashSet<Guid>();
+        static long bluetoothObserved = -1;
+        static readonly Guid SystemContainer = new Guid("00000000-0000-0000-FFFF-FFFFFFFFFFFF");
+        public static bool ValidContainer(Guid id) { return id!=Guid.Empty && id!=SystemContainer; }
+        public static bool PublishBluetooth(Guid[] connected,long observed)
+        {
+            lock(BluetoothLock) {
+                long now=Stopwatch.GetTimestamp();
+                var next=new HashSet<Guid>();
+                if(observed>=0 && observed<=now && now-observed<=Stopwatch.Frequency*3L && connected!=null)
+                    foreach(Guid id in connected)if(ValidContainer(id))next.Add(id);
+                bool changed=!bluetooth.SetEquals(next);
+                bluetooth=next;
+                bluetoothObserved=(observed>=0 && observed<=now)?observed:-1;
+                return changed;
+            }
+        }
+        public static bool BluetoothConnected(Guid id)
+        {
+            lock(BluetoothLock) {
+                long now=Stopwatch.GetTimestamp();
+                return ValidContainer(id) && bluetoothObserved>=0 && now>=bluetoothObserved &&
+                    now-bluetoothObserved<=Stopwatch.Frequency*3L && bluetooth.Contains(id);
+            }
+        }
+        [StructLayout(LayoutKind.Sequential)] struct DEVPROPKEY {
+            public Guid fmtid;
+            public uint pid;
+        }
+        [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+        static extern uint CM_Get_DevNode_PropertyW(uint devInst,ref DEVPROPKEY key,out uint type,[Out] byte[] value,ref uint size,uint flags);
+        static Guid Container(uint devInst)
+        {
+            var key=new DEVPROPKEY{fmtid=new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"),pid=2};
+            uint type,size=16;var b=new byte[16];
+            if(CM_Get_DevNode_PropertyW(devInst,ref key,out type,b,ref size,0)!=0||type!=13||size!=16)return Guid.Empty;
+            return new Guid(b);
+        }
+        static string[] Hardware(IntPtr set,ref SP_DEVINFO_DATA d)
+        {
+            uint type,needed;var b=new byte[8192];
+            if(!SetupDiGetDeviceRegistryPropertyW(set,ref d,1,out type,b,(uint)b.Length,out needed)||type!=7||needed>b.Length)return new string[0];
+            return Encoding.Unicode.GetString(b,0,(int)needed).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries);
+        }
         [StructLayout(LayoutKind.Sequential)]
         struct SP_DEVINFO_DATA
         {
@@ -72,7 +122,7 @@ namespace KeySwitch22
             foreach(string x in chain)
             {
                 if(String.IsNullOrEmpty(x))continue;
-                if(Regex.IsMatch(x,@"^(BTH|BTHENUM|BTHLE|BTHLEDEVICE)\\",RegexOptions.IgnoreCase))return "Other";
+                if(Regex.IsMatch(x,@"^(BTH|BTHENUM|BTHLE|BTHLEDEVICE)\\",RegexOptions.IgnoreCase))return "Bluetooth";
                 if(Regex.IsMatch(x,@"^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}",RegexOptions.IgnoreCase))usb=true;
                 if(x.StartsWith("USB\\",StringComparison.OrdinalIgnoreCase))usbPath=true;
                 if(Regex.IsMatch(x,@"^ACPI\\(?!PNP0A|PNP0C02)",RegexOptions.IgnoreCase))localAcpi=true;
@@ -124,7 +174,7 @@ namespace KeySwitch22
                     string name=Name(set,ref d,12);
                     if(String.IsNullOrEmpty(name))name=Name(set,ref d,0);
                     if(String.IsNullOrEmpty(name))name="Keyboard";
-                    result.Add(new KeyboardInfo{InstanceId=id,FriendlyName=name,Kind=GetKind(d.DevInst,id),Problem=Problem(d.DevInst)});
+                    result.Add(new KeyboardInfo{InstanceId=id,FriendlyName=name,Kind=GetKind(d.DevInst,id),Problem=Problem(d.DevInst),ContainerId=Container(d.DevInst),HardwareIds=Hardware(set,ref d)});
                 }
                 throw new InvalidOperationException("Too many keyboard devices.");
             }

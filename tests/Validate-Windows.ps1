@@ -33,6 +33,45 @@ $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll'
 
+# Bluetooth classification must take precedence over its host USB radio.
+if ([KeySwitch22.DeviceProbe]::Classify('HID\Example', [string[]]@('BTHENUM\Dev_001122334455\A','USB\VID_1234&PID_5678'), $true) -ne 'Bluetooth') { throw 'Classic Bluetooth classified as USB' }
+if ([KeySwitch22.DeviceProbe]::Classify('HID\Example', [string[]]@('BTHLEDEVICE\Example','USB\VID_1234&PID_5678'), $true) -ne 'Bluetooth') { throw 'Bluetooth LE classified as USB' }
+if ([KeySwitch22.DeviceProbe]::Classify('HID\Example', [string[]]@('USB\VID_1234&PID_5678'), $true) -ne 'USB') { throw 'USB classification regression' }
+$container = [Guid]::NewGuid()
+$other = [Guid]::NewGuid()
+$clock = [Diagnostics.Stopwatch]::GetTimestamp()
+[void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),$clock)
+if (![KeySwitch22.DeviceProbe]::BluetoothConnected($container) -or [KeySwitch22.DeviceProbe]::BluetoothConnected($other)) { throw 'Bluetooth identity gate failed' }
+[void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),($clock-4*[Diagnostics.Stopwatch]::Frequency))
+if ([KeySwitch22.DeviceProbe]::BluetoothConnected($container)) { throw 'Stale Bluetooth status accepted' }
+[void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),([Diagnostics.Stopwatch]::GetTimestamp()))
+[void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@(),-1)
+if ([KeySwitch22.DeviceProbe]::BluetoothConnected($container)) { throw 'Disconnected Bluetooth status accepted' }
+$hardware = 'HID\VID&00021234_PID&5678'
+if (![KeySwitch23.HpInputFilter]::BluetoothHardwareMatch($hardware,[string[]]@($hardware)) -or
+    [KeySwitch23.HpInputFilter]::BluetoothHardwareMatch('HID_DEVICE_SYSTEM_KEYBOARD',[string[]]@('HID_DEVICE_SYSTEM_KEYBOARD')) -or
+    [KeySwitch23.HpInputFilter]::BluetoothHardwareMatch('HID\VID&00021234_PID&ABCD',[string[]]@($hardware))) { throw 'Bluetooth hardware matching safety regression' }
+
+# Test the PowerShell status interpretation with synthetic endpoints, including paired-but-off.
+$tokens=$null; $errors=$null
+$btAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'KeySwitch.ps1'),[ref]$tokens,[ref]$errors)
+foreach($name in @('Initialize-BluetoothQuery','Start-BluetoothQuery','Read-BluetoothQuery')){
+    $fn=$btAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+    if(!$fn){throw "Missing Bluetooth query function $name"}
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+function Endpoint($id,$connected,$paired){
+    [pscustomobject]@{Properties=@{'System.Devices.Aep.ContainerId'=$id;'System.Devices.Aep.IsConnected'=$connected;'System.Devices.Aep.IsPaired'=$paired}}
+}
+$mock=[pscustomobject]@{Status=[Threading.Tasks.TaskStatus]::RanToCompletion;Result=@((Endpoint $container $true $true),(Endpoint $other $false $true),(Endpoint ([Guid]::NewGuid()) $true $false),(Endpoint ([Guid]::NewGuid()) 'True' $true))}
+$result=@(Read-BluetoothQuery @($mock))
+if($result.Count -ne 1 -or $result[0] -ne $container){throw 'Bluetooth paired/connected distinction failed'}
+Write-Host 'Bluetooth safety checks passed.'
+# Verify WinRT type projection and method binding without pairing or starting a connection.
+Initialize-BluetoothQuery
+if($script:btSelectors.Count -ne 2 -or !$script:btAsTask){throw 'Bluetooth WinRT API binding failed'}
+Write-Host 'Bluetooth WinRT API binding passed (physical connection not tested).'
+
 # Verify the PNG writer using a synthetic bitmap: no real screen capture, hotkeys or driver.
 $folder = Join-Path ([IO.Path]::GetTempPath()) ('KeySwitch-ci-png-' + [Guid]::NewGuid().ToString('N'))
 $bitmap = New-Object System.Drawing.Bitmap(8,6)

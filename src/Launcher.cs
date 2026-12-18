@@ -8,8 +8,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("KeySwitch")]
 [assembly: AssemblyDescription("USB keyboard switching and screenshot shortcut")]
 [assembly: AssemblyProduct("KeySwitch")]
-[assembly: AssemblyVersion("2.5.0.0")]
-[assembly: AssemblyFileVersion("2.5.0.0")]
+[assembly: AssemblyVersion("2.6.0.0")]
+[assembly: AssemblyFileVersion("2.6.0.0")]
 
 internal static class Launcher
 {

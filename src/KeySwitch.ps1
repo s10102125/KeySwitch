@@ -253,7 +253,7 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='KeySwitch 2.5.0 Beta | 鍵盤自動切換'
+$f.Text='KeySwitch 2.6.0 Beta | 鍵盤自動切換'
 $f.ClientSize=New-Object Drawing.Size(760,510)
 $f.MinimumSize=New-Object Drawing.Size(776,549)
 $f.StartPosition='CenterScreen'
@@ -284,12 +284,12 @@ $scanProgress.MarqueeAnimationSpeed=30
 $scanProgress.Visible=$false
 $f.Controls.Add($scanProgress)
 $status.ForeColor=[Drawing.Color]::FromArgb(28,88,70)
-$null=Label '1. 拔除 USB 無線接收器，再按「拔除後掃描」。' 24 104 710 24
-$bBase=Button '拔除後掃描' 24 132 170 32
+$null=Label '1. 拔除 USB 接收器或中斷藍牙鍵盤，再按「斷開後掃描」。' 24 104 710 24
+$bBase=Button '斷開後掃描' 24 132 170 32
 $null=Label '2. 選擇 HPQ8001 內建鍵盤（測試版僅支援此機型）。' 24 177 710 24
 $in=Combo 24 204
-$null=Label '3. 插回接收器，按「插入後掃描」，選擇新增的 USB 鍵盤。' 24 246 710 24
-$bScan=Button '插入後掃描' 24 272 170 32
+$null=Label '3. 插回接收器或連接藍牙鍵盤，按「連接後掃描」並選擇。' 24 246 710 24
+$bScan=Button '連接後掃描' 24 272 170 32
 $ex=Combo 24 310
 $null=Label '確認外接鍵盤能輸入文字（僅為人工測試，不會記錄）。' 24 350 710 24
 $test=New-Object Windows.Forms.TextBox
@@ -338,7 +338,7 @@ function Show-Window{$f.Show();$f.WindowState='Normal';$f.Activate()}
 function Populate($box,$devices,$selected){
   $box.Items.Clear();$box.DisplayMember='Display'
   foreach($d in @($devices)){
-    $o=[pscustomobject]@{Id=$d.InstanceId;Display=("$($d.FriendlyName)  |  $($d.InstanceId)")}
+    $o=[pscustomobject]@{Id=$d.InstanceId;Kind=$d.Kind;Display=("[$($d.Kind)] $($d.FriendlyName)  |  $($d.InstanceId)")}
     $idx=$box.Items.Add($o)
     if($d.InstanceId -eq $selected){$box.SelectedIndex=$idx}
   }
@@ -359,7 +359,7 @@ function Start-Scan([string]$mode){
   if($script:scanTask){State '上一個掃描仍在進行，請稍候。';return}
   $script:scanMode=$mode;$script:scanStarted=Get-Date;$script:scanTimedOut=$false
   Scan-Buttons $false
-  $scanText=switch($mode){'baseline'{'正在掃描內建鍵盤…'} 'inserted'{'正在偵測新增的 USB 鍵盤…'} default{'正在讀取鍵盤裝置…'}}
+  $scanText=switch($mode){'baseline'{'正在掃描內建鍵盤…'} 'inserted'{'正在偵測外接 USB／藍牙鍵盤…'} default{'正在讀取鍵盤裝置…'}}
   State $scanText
   try{$script:scanTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()}
   catch{Scan-Buttons $true;State "無法開始掃描：$($_.Exception.Message)"}
@@ -383,20 +383,20 @@ $scanTimer.Add_Tick({
     $all=@($task.Result)
     if($timedOut){State '逾時的掃描已結束，請重新按掃描以避免使用過期的裝置結果。';return}
     if($mode -eq 'baseline'){
-      $script:baseline=@($all | ForEach-Object {$_.InstanceId})
+      $script:baseline=@($all | Where-Object {$_.Kind -ne 'Bluetooth' -or $_.Connected} | ForEach-Object {$_.InstanceId})
       $candidates=@($all | Where-Object {$_.Kind -eq 'Internal' -and (Test-HpInternal $_.InstanceId)})
       Populate $in $candidates $script:cfg.Internal
       $ex.Items.Clear()
       if($candidates.Count -eq 0){State '找不到本測試版支援的 HPQ8001 內建鍵盤。'}
-      else{State "已找到 $($candidates.Count) 個內建鍵盤候選，現在請插回 USB 接收器。"}
+      else{State "已找到 $($candidates.Count) 個內建鍵盤候選，請插回接收器或連接藍牙鍵盤。"}
     }elseif($mode -eq 'inserted'){
-      $found=@($all | Where-Object {$script:baseline -notcontains $_.InstanceId -and $_.Kind -eq 'USB' -and $_.Problem -eq 0})
+      $found=@($all | Where-Object {$_.Connected -and (($_.Kind -eq 'USB' -and $script:baseline -notcontains $_.InstanceId) -or $_.Kind -eq 'Bluetooth')})
       Populate $ex $found $script:cfg.External
-      if($found.Count -eq 0){State '沒有新增正常的 USB 鍵盤。請確認接收器插妥後再試。'}
-      else{State "已找到 $($found.Count) 個新增 USB 鍵盤介面，請選擇並測試。"}
+      if($found.Count -eq 0){State '找不到已連線的外接鍵盤。藍牙請確認 Windows 顯示已連線，稍候再掃描。'}
+      else{State "已找到 $($found.Count) 個可用外接鍵盤介面，請選擇並測試。"}
     }else{
       Populate $in @($all | Where-Object {$_.Kind -eq 'Internal' -and (Test-HpInternal $_.InstanceId)}) $script:cfg.Internal
-      Populate $ex @($all | Where-Object {($_.InstanceId -eq $script:cfg.External -or $_.InstanceId -eq $script:cfg.ShotReceiver) -and $_.Kind -eq 'USB'}) $script:cfg.External
+      Populate $ex @($all | Where-Object {($_.InstanceId -eq $script:cfg.External -or $_.InstanceId -eq $script:cfg.ShotReceiver) -and $_.Kind -in @('USB','Bluetooth')}) $script:cfg.External
       if($script:armed){State '輸入屏蔽模式執行中'}
       else{State '準備完成。第一次使用請依序掃描並選擇鍵盤。'}
     }
@@ -410,7 +410,7 @@ $scanTimer.Start()
 function Save-Config{Save-Json $config $script:cfg}
 
 # Screenshot module: capture only on an explicitly registered hotkey or test click.
-# Full virtual desktop is copied to the local clipboard, never saved or transmitted by KeySwitch.
+# Full desktop is copied or saved locally only in response to the configured shortcut.
 $script:shotHelper=$null
 $script:deviceWatch=$null
 $script:lastDeviceSerial=0
@@ -421,6 +421,7 @@ $script:shotCheckedId=''
 $script:shotLastChecked=[DateTime]::MinValue
 $script:shotStarted=[DateTime]::MinValue
 $script:shotConnected=$false
+$script:shotBluetoothContainer=[Guid]::Empty
 $script:shotChoices=[ordered]@{'關閉（原按鍵）'=0;'F8'=119;'F9'=120;'F10'=121;'F11'=122;'Insert'=45;'Home'=36;'End'=35;'Page Up'=33;'Page Down'=34;'Pause'=19;'Scroll Lock'=145}
 try{
   Add-Type -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll' -TypeDefinition @'
@@ -613,7 +614,7 @@ $shotSelect.DropDownStyle='DropDownList';$shotSelect.Location=New-Object Drawing
 foreach($name in $script:shotChoices.Keys){[void]$shotSelect.Items.Add($name)}
 $shotForm.Controls.Add($shotSelect)
 $shotOnly=New-Object Windows.Forms.CheckBox
-$shotOnly.Text='只在指定 USB 接收器連接時啟用';$shotOnly.Location=New-Object Drawing.Point(20,105);$shotOnly.Size=New-Object Drawing.Size(490,30);$shotForm.Controls.Add($shotOnly)
+$shotOnly.Text='只在指定外接鍵盤連接時啟用（USB／藍牙）';$shotOnly.Location=New-Object Drawing.Point(20,105);$shotOnly.Size=New-Object Drawing.Size(490,30);$shotForm.Controls.Add($shotOnly)
 $shotStatus=ShotLabel '尚未啟用' 20 141 490 74
 $shotApply=ShotButton '套用設定' 20 225 115 36
 $shotTest=ShotButton '測試複製' 145 225 115 36
@@ -638,13 +639,15 @@ function Update-Shot([switch]$Force){
     if($key -ne 0 -and $script:cfg.ShotOnlyUSB){
       $id=[string]$script:cfg.ShotReceiver
       if($Force -or $script:shotCheckedId -ne $id){
-        $script:shotConnected=$false;$script:shotLastChecked=[DateTime]::MinValue
+        $script:shotConnected=$false;$script:shotBluetoothContainer=[Guid]::Empty;$script:shotLastChecked=[DateTime]::MinValue
       }
       if($script:shotTask -and $script:shotTask.IsCompleted){
         $task=$script:shotTask;$script:shotTask=$null
         if($script:shotTaskId -eq $id -and ((Get-Date)-$script:shotStarted).TotalMilliseconds -le 2500){
-          $found=@($task.Result | Where-Object {$_.InstanceId -eq $id -and $_.Kind -eq 'USB' -and $_.Problem -eq 0})
+          $found=@($task.Result | Where-Object {$_.InstanceId -eq $id -and $_.Kind -in @('USB','Bluetooth') -and $_.Connected})
           $script:shotConnected=$found.Count -eq 1
+          $script:shotBluetoothContainer=[Guid]::Empty
+          if($script:shotConnected -and $found[0].Kind -eq 'Bluetooth'){$script:shotBluetoothContainer=$found[0].ContainerId}
           $script:shotCheckedId=$id;$script:shotLastChecked=Get-Date
         }
       }
@@ -653,19 +656,20 @@ function Update-Shot([switch]$Force){
         $script:shotTaskId=$id;$script:shotStarted=Get-Date
         $script:shotTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
       }
+      if($script:shotBluetoothContainer -ne [Guid]::Empty -and ![KeySwitch22.DeviceProbe]::BluetoothConnected($script:shotBluetoothContainer)){$script:shotConnected=$false}
       if(!(Safe-Id $id) -or !$script:shotConnected -or $age -gt 2500){$key=0;$waiting=$true}
     }
     if(!$Force -and $script:shotWanted -eq $key){return}
     $script:shotWanted=$key
     if(!$script:shotHelper.Activate([uint32]$key)){
       $shotStatus.Text="快捷鍵被其他程式占用或無法註冊（$($script:shotHelper.LastError)）。請換一個按鍵。"
-    }elseif($waiting){$shotStatus.Text='接收器未連接，原按鍵功能已恢復。'}
+    }elseif($waiting){$shotStatus.Text='指定外接鍵盤未連接，原按鍵功能已恢復。'}
     elseif($key -eq 0){$shotStatus.Text='截圖快捷鍵已關閉，原按鍵功能已恢復。'}
     elseif($script:shotHelper.SaveActive){$shotStatus.Text="已啟用：$(Shot-Name $key) → 剪貼簿；Win + $(Shot-Name $key) → 圖片／螢幕擷取畫面。"}
     else{$shotStatus.Text="$(Shot-Name $key) 複製截圖已啟用；Win + $(Shot-Name $key) 無法註冊（$($script:shotHelper.LastSaveError)）。請換按鍵或關閉衝突的程式。"}
   }catch{
     $script:shotHelper.Stop();$script:shotWanted=-1
-    $shotStatus.Text='無法確認接收器狀態，已暫停截圖快捷鍵。'
+    $shotStatus.Text='無法確認外接鍵盤狀態，已暫停截圖快捷鍵。'
   }
 }
 function Open-Shot{
@@ -683,7 +687,7 @@ $shotApply.Add_Click({
     if($key -ne 0 -and $shotOnly.Checked){
       if($ex.SelectedItem -and (Safe-Id $ex.SelectedItem.Id)){$id=$ex.SelectedItem.Id}
       elseif(Safe-Id $script:cfg.External){$id=$script:cfg.External}
-      if(!(Safe-Id $id)){throw '請先在主視窗完成拔除／插入掃描並選擇 USB 鍵盤，或取消只限接收器。'}
+      if(!(Safe-Id $id)){throw '請先在主視窗完成斷開／連接掃描並選擇外接鍵盤，或取消只限接收器。'}
     }
     $script:cfg.ShotKey=$key;$script:cfg.ShotOnlyUSB=$shotOnly.Checked;$script:cfg.ShotReceiver=$id
     Save-Config
@@ -704,6 +708,101 @@ $mShot.Add_Click({Open-Shot})
 $mShotOff.Add_Click({
   try{$script:cfg.ShotKey=0;Update-Shot -Force;Save-Config;State '截圖快捷鍵已關閉。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
+
+# Bluetooth connection proof. A paired device is not necessarily connected.
+# Query both protocols without initiating a connection or pairing. UI stays non-blocking.
+$script:btAvailable=$false
+$script:btPending=$null
+$script:btStarted=0L
+$script:btNext=0L
+$script:btExpired=$false
+function Initialize-BluetoothQuery{
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $script:btInfo=[Windows.Devices.Enumeration.DeviceInformation,Windows.Devices.Enumeration,ContentType=WindowsRuntime]
+  $script:btCollection=[Windows.Devices.Enumeration.DeviceInformationCollection,Windows.Devices.Enumeration,ContentType=WindowsRuntime]
+  $script:btKind=[Windows.Devices.Enumeration.DeviceInformationKind,Windows.Devices.Enumeration,ContentType=WindowsRuntime]::AssociationEndpoint
+  $classic=[Windows.Devices.Bluetooth.BluetoothDevice,Windows.Devices.Bluetooth,ContentType=WindowsRuntime]
+  $le=[Windows.Devices.Bluetooth.BluetoothLEDevice,Windows.Devices.Bluetooth,ContentType=WindowsRuntime]
+  $script:btSelectors=@($classic::GetDeviceSelectorFromPairingState($true),$le::GetDeviceSelectorFromPairingState($true))
+  $method=[System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and $_.GetGenericArguments().Length -eq 1 -and
+    $_.GetParameters().Length -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+  } | Select-Object -First 1
+  if(!$method){throw 'WinRT AsTask 不可用。'}
+  $script:btAsTask=$method.MakeGenericMethod($script:btCollection)
+  $script:btProperties=[string[]]@('System.Devices.Aep.ContainerId','System.Devices.Aep.IsConnected','System.Devices.Aep.IsPaired')
+}
+function Start-BluetoothQuery{
+  $tasks=@()
+  foreach($selector in $script:btSelectors){
+    try{
+      $operation=$script:btInfo::FindAllAsync([string]$selector,$script:btProperties,$script:btKind)
+      $tasks+=($script:btAsTask.Invoke($null,@($operation)))
+    }catch{Log "Bluetooth protocol query unavailable: $($_.Exception.Message)"}
+  }
+  if($tasks.Count -eq 0){throw '無法查詢任何藍牙協定。'}
+  return $tasks
+}
+function Read-BluetoothQuery($tasks){
+  # Missing properties or failed protocol queries cannot be interpreted as connected.
+  $ids=New-Object 'System.Collections.Generic.HashSet[Guid]'
+  foreach($task in $tasks){
+    if($task.Status -ne [Threading.Tasks.TaskStatus]::RanToCompletion){continue}
+    foreach($device in $task.Result){
+      try{
+        $properties=$device.Properties
+        $connected=$properties['System.Devices.Aep.IsConnected']
+        $paired=$properties['System.Devices.Aep.IsPaired']
+        $id=$properties['System.Devices.Aep.ContainerId']
+        if($connected -is [bool] -and $connected -and $paired -is [bool] -and $paired -and $id -is [Guid]){
+          if([KeySwitch22.DeviceProbe]::ValidContainer($id)){[void]$ids.Add($id)}
+        }
+      }catch{}
+    }
+  }
+  return [Guid[]]@($ids)
+}
+try{
+  if($script:probeReady){Initialize-BluetoothQuery;$script:btAvailable=$true}
+}catch{Log "Bluetooth live status unavailable: $($_.Exception.Message)"}
+function Clear-BluetoothStatus{
+  [void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@(),-1)
+}
+function Invalidate-Bluetooth{
+  Clear-BluetoothStatus
+  if($script:btPending){$script:btExpired=$true}
+  $script:btNext=0L
+}
+$btTimer=New-Object Windows.Forms.Timer
+$btTimer.Interval=250
+$btTimer.Add_Tick({
+  if(!$script:btAvailable){return}
+  $now=[Diagnostics.Stopwatch]::GetTimestamp()
+  $freq=[Diagnostics.Stopwatch]::Frequency
+  try{
+    if($script:btPending){
+      if(@($script:btPending | Where-Object {!$_.IsCompleted}).Count -eq 0){
+        if(!$script:btExpired -and ($now-$script:btStarted) -le 2*$freq){
+          [Guid[]]$ids=@(Read-BluetoothQuery $script:btPending)
+          [void][KeySwitch22.DeviceProbe]::PublishBluetooth($ids,$script:btStarted)
+        }else{Clear-BluetoothStatus}
+        $script:btPending=$null;$script:btExpired=$false
+        $script:btNext=$now+[long]($freq*0.65)
+      }elseif(($now-$script:btStarted) -gt 2*$freq){
+        # Do not start another operation until the old one completes.
+        Clear-BluetoothStatus;$script:btExpired=$true
+      }
+    }elseif($now -ge $script:btNext){
+      $script:btStarted=$now;$script:btExpired=$false
+      $script:btPending=@(Start-BluetoothQuery)
+    }
+  }catch{
+    Clear-BluetoothStatus;$script:btPending=$null;$script:btNext=$now+3*$freq
+    Log "Bluetooth live status query failed: $($_.Exception.Message)"
+  }
+})
+$btTimer.Start()
+
 $shotTimer=New-Object Windows.Forms.Timer
 $shotTimer.Interval=250
 $shotTimer.Add_Tick({if(!$script:scanTask){Update-Shot}})
@@ -726,6 +825,7 @@ $timer.Interval=120
 $timer.Add_Tick({
   if($script:deviceWatch -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial){
     $script:lastDeviceSerial=$script:deviceWatch.Serial
+    if($script:btAvailable){Invalidate-Bluetooth}
     if($script:cfg.ShotOnlyUSB){
       $script:shotConnected=$false;$script:shotLastChecked=[DateTime]::MinValue
       $script:shotTaskId=''
@@ -755,7 +855,7 @@ $bBase.Add_Click({
 })
 $bScan.Add_Click({
   if($script:scanTask){return}
-  if($null -eq $script:baseline){State '請先拔除接收器並完成第一步。';return}
+  if($null -eq $script:baseline){State '請先斷開外接鍵盤並完成第一步。';return}
   Start-Scan 'inserted'
 })
 
@@ -766,16 +866,16 @@ $bArm.Add_Click({
     if($script:filter -and $script:filter.IsRunning){State '已在執行或解除屏蔽中。';return}
     if(!$in.SelectedItem -or !$ex.SelectedItem){throw '請先選擇兩個鍵盤。'}
     if([string]::IsNullOrWhiteSpace($test.Text)){throw '請使用外接鍵盤在測試欄輸入幾個字。'}
-    $a=$in.SelectedItem.Id;$b=$ex.SelectedItem.Id
+    $a=$in.SelectedItem.Id;$b=$ex.SelectedItem.Id;$kind=$ex.SelectedItem.Kind
     # The background service independently verifies both device IDs and their current status.
     # Do not synchronously enumerate the PnP tree on the UI thread.
-    if($a -eq $b -or !(Safe-Id $a) -or !(Safe-Id $b) -or !(Test-HpInternal $a) -or $b -notmatch 'VID_[0-9A-F]{4}&PID_[0-9A-F]{4}'){throw '裝置安全檢查未通過。'}
+    if($a -eq $b -or !(Safe-Id $a) -or !(Safe-Id $b) -or !(Test-HpInternal $a) -or $kind -notin @('USB','Bluetooth') -or ($kind -eq 'USB' -and $b -notmatch 'VID_[0-9A-F]{4}&PID_[0-9A-F]{4}')){throw '裝置安全檢查未通過。'}
     if(Test-Path -LiteralPath $journal){throw '舊版仍有未完成的復原，請先按緊急恢復。'}
     $lib=Join-Path $dir 'interception.dll'
     if(!(Test-Path -LiteralPath $lib)){throw '尚未安裝驅動，請先執行安裝包中的 DriverSetup.cmd 並重新開機。'}
-    $answer=[Windows.Forms.MessageBox]::Show('測試版只屏蔽 HPQ8001 內建鍵盤輸入，不停用裝置。請確定外接鍵盤、滑鼠或觸控板可用。Interception 舊版驅動多次拔插後可能使裝置失效至重開機，也可能影響遊戲反作弊。是否開始測試？','安全確認','YesNo','Warning')
+    $answer=[Windows.Forms.MessageBox]::Show("測試版只屏蔽 HPQ8001 內建鍵盤輸入，不停用裝置。所選模式：$kind。請確定外接鍵盤、滑鼠或觸控板可用。藍牙只有即時連線確認且驅動辨識相符時才啟用。Interception 舊版驅動可能使裝置失效至重開機或影響遊戲反作弊。是否開始測試？",'安全確認','YesNo','Warning')
     if($answer -ne 'Yes'){return}
-    $session=New-Object KeySwitch23.HpInputFilter($lib,$a,$b,$pause)
+    $session=New-Object KeySwitch23.HpInputFilter($lib,$a,$b,$kind,$pause)
     $script:cfg.Internal=$a;$script:cfg.External=$b;$script:cfg.Armed=$false
     Save-Config
     Remove-Item -LiteralPath $pause -Force -ErrorAction SilentlyContinue
@@ -820,6 +920,7 @@ try{
 }finally{
   if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000)}
   $timer.Stop();$scanTimer.Stop();$scanTimer.Dispose();$tip.Visible=$false;$tip.Dispose()
+  $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $shotForm.Dispose()
   if($script:deviceWatch){$script:deviceWatch.Dispose()}

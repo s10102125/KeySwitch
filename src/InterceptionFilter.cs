@@ -1,4 +1,4 @@
-﻿// KeySwitch 2.5.0 experimental: one locally selected HP PS/2 keyboard only.
+﻿// KeySwitch 2.6.0 experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -15,7 +15,9 @@ namespace KeySwitch23
 {
     public sealed class HpInputFilter
     {
-        private readonly string dll, internalId, usbId, pauseFile, usbVidPid;
+        private readonly string dll, internalId, externalId, externalKind, pauseFile, usbVidPid;
+        private Guid bluetoothContainer;
+        private string[] bluetoothHardware = new string[0];
         private volatile bool stop, running, blocked;
         private volatile bool awaitingProof;
         private int deviceRevision;
@@ -27,13 +29,18 @@ namespace KeySwitch23
         public bool IsRunning { get { return running; } }
         public bool IsBlocked { get { return blocked; } }
         public string Status { get { return status; } }
-        public HpInputFilter(string dllPath,string builtIn,string external,string pausePath)
+        public HpInputFilter(string dllPath,string builtIn,string external,string kind,string pausePath)
         {
             if(!IsHpInstance(builtIn))
                 throw new ArgumentException("本試驗版只允許 HP ACPI HPQ8001 內建鍵盤。");
-            Match m=Regex.Match(external??"", @"VID_[0-9A-F]{4}&PID_[0-9A-F]{4}",RegexOptions.IgnoreCase);
-            if(!m.Success)throw new ArgumentException("無法確認外接 USB 鍵盤的 VID/PID。");
-            dll=dllPath;internalId=builtIn;usbId=external;pauseFile=pausePath;usbVidPid=m.Value;
+            if(String.IsNullOrEmpty(external)||Eq(builtIn,external)||(kind!="USB"&&kind!="Bluetooth"))
+                throw new ArgumentException("外接鍵盤類型或識別不合法。");
+            if(kind=="USB") {
+                Match m=Regex.Match(external,@"VID_[0-9A-F]{4}&PID_[0-9A-F]{4}",RegexOptions.IgnoreCase);
+                if(!m.Success)throw new ArgumentException("無法確認外接 USB 鍵盤的 VID/PID。");
+                usbVidPid=m.Value;
+            }
+            dll=dllPath;internalId=builtIn;externalId=external;externalKind=kind;pauseFile=pausePath;
         }
         public void Start()
         {
@@ -51,7 +58,13 @@ namespace KeySwitch23
             foreach(var d in devices)
             {
                 if(Eq(d.InstanceId,internalId)&&d.Kind=="Internal"&&d.Problem==0)a=true;
-                if(Eq(d.InstanceId,usbId)&&d.Kind=="USB"&&d.Problem==0)b=true;
+                if(Eq(d.InstanceId,externalId)&&d.Kind==externalKind&&d.Connected){
+                    if(externalKind=="Bluetooth") {
+                        if(bluetoothContainer!=Guid.Empty && bluetoothContainer!=d.ContainerId)return false;
+                        bluetoothContainer=d.ContainerId;bluetoothHardware=d.HardwareIds??new string[0];
+                    }
+                    b=true;
+                }
             }
             return a&&b;
         }
@@ -70,14 +83,28 @@ namespace KeySwitch23
             if(device<1||device>10)return false;
             bool hp=false;
             foreach(string id in api.HardwareIds(context,device)){
-                if(id.IndexOf(usbVidPid,StringComparison.OrdinalIgnoreCase)>=0)return false;
+                if(ExternalHardware(id))return false;
                 if(IsHpId(id))hp=true;
             }
             return hp;
         }
+        // Generic keyboard compatible IDs are never accepted as Bluetooth device proof.
+        public static bool BluetoothHardwareMatch(string candidate,string[] ids) {
+            if(String.IsNullOrEmpty(candidate)||ids==null||
+                !Regex.IsMatch(candidate,@"VID[_&][0-9A-F]+.*PID[_&][0-9A-F]+",RegexOptions.IgnoreCase))return false;
+            foreach(string id in ids)if(Eq(candidate,id))return true;
+            return false;
+        }
+        private bool ExternalHardware(string id) {
+            return externalKind=="USB"?(!String.IsNullOrEmpty(usbVidPid)&&id.IndexOf(usbVidPid,StringComparison.OrdinalIgnoreCase)>=0):
+                BluetoothHardwareMatch(id,bluetoothHardware);
+        }
+        private bool LiveBluetooth() {
+            return externalKind!="Bluetooth"||KeySwitch22.DeviceProbe.BluetoothConnected(bluetoothContainer);
+        }
         int FindDevice(Api api,IntPtr context)
         {
-            int target=0,count=0;bool ext=false;
+            int target=0,count=0;int ext=0;
             for(int d=1;d<=10;d++)
             {
                 if(api.GetFilter(context,d)!=0)throw new InvalidOperationException("已有其他輸入過濾程式使用鍵盤，拒絕重疊屏蔽。");
@@ -86,13 +113,13 @@ namespace KeySwitch23
                 foreach(string id in ids)
                 {
                     if(IsHpId(id)) hp=true;
-                    if(id.IndexOf(usbVidPid,StringComparison.OrdinalIgnoreCase)>=0) external=true;
+                    if(ExternalHardware(id)) external=true;
                 }
                 if(hp){target=d;count++;}
-                if(external && !hp)ext=true;
+                if(external && !hp)ext++;
             }
             if(count!=1)throw new InvalidOperationException("Interception 未能唯一識別 HPQ8001 內建鍵盤。");
-            if(!ext)throw new InvalidOperationException("Interception 未能識別所選外接鍵盤。請重新開機或移除不相容驅動。");
+            if(ext==0||(externalKind=="Bluetooth"&&ext!=1))throw new InvalidOperationException("Interception 未能安全識別所選外接鍵盤；已停止屏蔽。");
             return target;
         }
         void Release(Api api,ref IntPtr context,ref int target)
@@ -127,7 +154,7 @@ namespace KeySwitch23
             Api api=null;
             try
             {
-                status="正在檢查驅動及指定接收器…";
+                status="正在檢查驅動及指定外接鍵盤…";
                 api=new Api(dll);
                 stroke=Marshal.AllocHGlobal(32);
                 var watch=Stopwatch.StartNew();
@@ -146,7 +173,7 @@ namespace KeySwitch23
                         valid=false;obsolete=pending!=null;proofKey=-1;proofDeadline=0;
                         Release(api,ref context,ref target);
                         lastSafe=-10000;nextProbe=now+180;
-                        status="裝置已變更・正在安全確認接收器…";
+                        status="裝置已變更・正在安全確認外接鍵盤…";
                     }
                     if(pending==null && now>=nextProbe){
                         started=now;obsolete=false;
@@ -169,13 +196,16 @@ namespace KeySwitch23
                         Release(api,ref context,ref target);
                         throw new TimeoutException("裝置檢查逾時，已解除屏蔽。");
                     }
+                    if(context!=IntPtr.Zero && !LiveBluetooth()){
+                        valid=false;Release(api,ref context,ref target);proofKey=-1;proofDeadline=0;lastSafe=-10000;nextProbe=now;
+                    }
                     if(context!=IntPtr.Zero && (!valid||now-lastSafe>2100)){
                         Release(api,ref context,ref target);
                         proofKey=-1;proofDeadline=0;
                         if(valid)throw new TimeoutException("裝置確認已過期，已解除屏蔽。");
                     }
-                    if(valid && context==IntPtr.Zero && now-lastSafe<=1000){
-                        status="正在確認 HP 內建鍵盤和 USB 鍵盤…";
+                    if(valid && LiveBluetooth() && context==IntPtr.Zero && now-lastSafe<=1000){
+                        status="正在確認 HP 內建鍵盤和指定外接鍵盤…";
                         context=api.Create();
                         if(context==IntPtr.Zero)throw new InvalidOperationException("Interception 驅動未載入、被阻擋或已被其他程式使用。");
                         target=FindDevice(api,context);
@@ -184,7 +214,7 @@ namespace KeySwitch23
                             Release(api,ref context,ref target);
                             throw new TimeoutException("裝置確認逾時。");
                         }
-                        if(!ValidSnapshot(confirmation.Result)||StopRequested()||
+                        if(!ValidSnapshot(confirmation.Result)||!LiveBluetooth()||StopRequested()||
                            Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision){
                             Release(api,ref context,ref target);
                             if(StopRequested())break;
@@ -226,11 +256,11 @@ namespace KeySwitch23
                                 status="驅動回讀為 0・15 秒內請按一下內建鍵盤英文字母進行驗證";
                             }else{
                                 proofDeadline=0;
-                                status="接收器已連接・等候實際內建按鍵訊號驗證";
+                                status="外接鍵盤已確認連接・等候實際內建按鍵訊號驗證";
                             }
                         }else{
                             awaitingProof=false;blocked=true;proofDeadline=0;provedInSession=true;
-                            status=String.Format("接收器已連接・HP 內建鍵盤屏蔽中 (0x{0:X4})",accepted);
+                            status=String.Format("外接鍵盤已確認連接・HP 內建鍵盤屏蔽中 (0x{0:X4})",accepted);
                         }
                     }
                     if(context!=IntPtr.Zero){
@@ -242,7 +272,7 @@ namespace KeySwitch23
                             if(n>0){
                                 bool changed=Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision;
                                 bool verified=(d==target&&StillTarget(api,context,d));
-                                if(!verified||StopRequested()||changed){
+                                if(!verified||StopRequested()||changed||!LiveBluetooth()){
                                     // Forward everything not positively identified as the chosen keyboard.
                                     if(api.Send(context,d,stroke,1)!=1)
                                         throw new InvalidOperationException("驅動無法轉發非目標封包。");
@@ -257,7 +287,7 @@ namespace KeySwitch23
                                         else if(proofKey==code){
                                             proofKey=-1;proofDeadline=0;awaitingProof=false;
                                             blocked=true;provedInSession=true;
-                                            status="接收器已連接・已驗證內建鍵盤實際輸入屏蔽";
+                                            status="外接鍵盤已確認連接・已驗證內建鍵盤實際輸入屏蔽";
                                         }
                                     }
                                 }
@@ -265,7 +295,7 @@ namespace KeySwitch23
                             }
                         }
                     }else{
-                        if(!valid && pending==null)status="等候外接 USB 鍵盤・內建鍵盤未屏蔽";
+                        if(!valid && pending==null)status="等候指定外接鍵盤・內建鍵盤未屏蔽";
                         Thread.Sleep(40);
                     }
                 }
