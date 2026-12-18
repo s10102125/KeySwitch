@@ -6,7 +6,7 @@
 
 KeyRelay 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前開發版本：v3.1.0 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v3.1.0 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -14,9 +14,9 @@ KeyRelay 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP V
 
 **[KeyRelay 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
-- [KeyRelay Setup v3.0.0（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.0.0-beta/KeyRelay-Setup-v3.0.0-x64.exe) — 單一安裝程式。
-- [v3.0.0 ZIP 備用安裝包](downloads/KeyRelay-v3.0.0-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
-- [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
+- [KeyRelay Setup v3.1.0（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.1.0-beta/KeyRelay-Setup-v3.1.0-x64.exe) — 單一安裝程式。
+- [v3.1.0 ZIP 備用安裝包](downloads/KeyRelay-v3.1.0-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
 

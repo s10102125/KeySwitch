@@ -17,7 +17,7 @@
 - HJ-821／其他硬體的實際 Fn 輸出、長按行為、遊戲及亮度介面需實機確認。安裝程式仍未簽章。
 
 ### 驗證
-- 新增校正規則、衝突、注入與修飾鍵安全測試；Windows CI 編譯、藍牙安全與安裝程式資源校驗由發布流程執行。實機尚未測試。
+- [Windows 發布及驗證流程](https://github.com/s10102125/KeySwitch/actions/runs/50375916368) 通過：功能列校正規則、衝突、注入與修飾鍵安全測試、PowerShell 語法、C# 編譯、藍牙安全、PNG 儲存、安裝程式內嵌資源校驗。EXE、ZIP、SHA-256 已發布；沒有安裝驅動、啟動全域攔截或執行實機測試。
 
 [官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/KeyRelay-v3.1.0-Beta.zip?raw=true)
 
