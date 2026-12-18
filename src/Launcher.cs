@@ -5,11 +5,11 @@ using System.Reflection;
 using System.Security.Principal;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("KeySwitch")]
-[assembly: AssemblyDescription("USB keyboard switching and screenshot shortcut")]
-[assembly: AssemblyProduct("KeySwitch")]
-[assembly: AssemblyVersion("2.6.0.0")]
-[assembly: AssemblyFileVersion("2.6.0.0")]
+[assembly: AssemblyTitle("KeyRelay")]
+[assembly: AssemblyDescription("Keyboard switching and customizable shortcuts")]
+[assembly: AssemblyProduct("KeyRelay")]
+[assembly: AssemblyVersion("3.0.0.0")]
+[assembly: AssemblyFileVersion("3.0.0.0")]
 
 internal static class Launcher
 {
@@ -22,7 +22,7 @@ internal static class Launcher
             if (args.Length == 1 && args[0] == "--recover") mode = " -Recover";
             else if (args.Length == 1 && args[0] == "--uninstall") mode = " -Uninstall";
             else if (args.Length != 0) throw new ArgumentException("不支援的啟動參數。");
-            if (mode == " -Uninstall" && MessageBox.Show("請先從系統匣選擇「恢復並離開」。確定移除 KeySwitch？", "KeySwitch", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (mode == " -Uninstall" && MessageBox.Show("請先從系統匣選擇「恢復並離開」。確定移除 KeyRelay？", "KeySwitch", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             WindowsPrincipal who = new WindowsPrincipal(WindowsIdentity.GetCurrent());
             if (!who.IsInRole(WindowsBuiltInRole.Administrator))
             {
@@ -44,7 +44,7 @@ internal static class Launcher
                 try {
                     using (var m = System.Threading.Mutex.OpenExisting(@"Global\KeySwitch.UI.v1"))
                     {
-                        MessageBox.Show("KeySwitch 已在背景運作，請點選右下角系統匣的圖示。", "KeySwitch");
+                        MessageBox.Show("KeyRelay 已在背景運作，請點選右下角系統匣的圖示。", "KeySwitch");
                         return;
                     }
                 } catch (System.Threading.WaitHandleCannotBeOpenedException) { }

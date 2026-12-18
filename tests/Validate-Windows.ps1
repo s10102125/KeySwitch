@@ -2,7 +2,8 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 
 # Parse every PowerShell script without executing it.
-foreach ($file in (Get-ChildItem -LiteralPath $src -Filter *.ps1)) {
+$scripts=@(Get-ChildItem -LiteralPath $src -Filter *.ps1)+@(Get-ChildItem -LiteralPath (Join-Path (Split-Path $src -Parent) 'installer') -Filter *.ps1)
+foreach ($file in $scripts) {
     $tokens = $null; $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw ("PowerShell parser failure in {0}: {1}" -f $file.Name, ($errors | Out-String)) }
@@ -32,6 +33,22 @@ $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll'
+
+# Shortcut rules: preserve Insert / Win+Insert, reject unsafe bare text keys, duplicates and unknown actions.
+function Rule([uint32]$key,[uint32]$mods,[string]$action){
+    $r=New-Object KeySwitch21.ShortcutRule
+    $r.Key=$key;$r.Modifiers=$mods;$r.Action=$action
+    return $r
+}
+[KeySwitch21.ShortcutRule[]]$normal=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'),(Rule 65 2 'Calculator'))
+if([KeySwitch21.HotkeyWindow]::ValidateRules($normal)){throw 'Normal shortcut rules incorrectly rejected'}
+if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 65 0 'Save')))){throw 'Bare letter accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 65 4 'Save')))){throw 'Shift-only letter accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 123 0 'Save')))){throw 'F12 accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 45 0 'Save'),(Rule 45 0 'Clipboard')))){throw 'Duplicate rule accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 45 0 'Unknown')))){throw 'Unknown action accepted'}
+if([KeySwitch21.HotkeyWindow]::Describe(45,8) -ne 'Win + Insert'){throw 'Shortcut description regression'}
+Write-Host 'Shortcut rule validation passed (no global hotkeys registered).'
 
 # Bluetooth classification must take precedence over its host USB radio.
 if ([KeySwitch22.DeviceProbe]::Classify('HID\Example', [string[]]@('BTHENUM\Dev_001122334455\A','USB\VID_1234&PID_5678'), $true) -ne 'Bluetooth') { throw 'Classic Bluetooth classified as USB' }

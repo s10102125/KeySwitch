@@ -20,7 +20,7 @@ if(!$admin){
 }
 function Notice([string]$message,[string]$kind='Information'){
   Add-Type -AssemblyName System.Windows.Forms
-  [Windows.Forms.MessageBox]::Show($message,'KeySwitch','OK',$kind) | Out-Null
+  [Windows.Forms.MessageBox]::Show($message,'KeyRelay','OK',$kind) | Out-Null
 }
 function Start-MenuLinks {
   $root=[Environment]::GetFolderPath('CommonPrograms')
@@ -28,7 +28,7 @@ function Start-MenuLinks {
   New-Item -ItemType Directory -Path $folder -Force | Out-Null
   $shell=New-Object -ComObject WScript.Shell
   $target=Join-Path $dir 'KeySwitch.exe'
-  foreach($item in @(@('KeySwitch',''),@('緊急恢復鍵盤','--recover'),@('移除 KeySwitch','--uninstall'))){
+  foreach($item in @(@('KeyRelay',''),@('緊急恢復鍵盤','--recover'),@('移除 KeyRelay','--uninstall'))){
     $link=$shell.CreateShortcut((Join-Path $folder ($item[0]+'.lnk')))
     if(Test-Path -LiteralPath $target){
       $link.TargetPath=$target;$link.Arguments=$item[1];$link.IconLocation=$target+',0'
@@ -39,6 +39,14 @@ function Start-MenuLinks {
     }
     $link.WorkingDirectory=$env:SystemRoot;$link.Save()
   }
+  foreach($entry in @(@('安裝選用鍵盤驅動','DriverSetup.ps1',''),@('移除選用鍵盤驅動','DriverSetup.ps1',' -Remove'))){
+    $path=Join-Path $dir $entry[1]
+    if(Test-Path -LiteralPath $path){
+      $link=$shell.CreateShortcut((Join-Path $folder ($entry[0]+'.lnk')))
+      $link.TargetPath=$ps;$link.Arguments=('-NoProfile -ExecutionPolicy Bypass -File "'+$path+'"'+$entry[2]);$link.WorkingDirectory=$env:SystemRoot;$link.Save()
+    }
+  }
+  foreach($oldName in @('KeySwitch.lnk','移除 KeySwitch.lnk')){Remove-Item -LiteralPath (Join-Path $folder $oldName) -Force -ErrorAction SilentlyContinue}
 }
 function Log([string]$v){
   try { if((Test-Path $log) -and (Get-Item $log).Length -gt 500000){Clear-Content $log}; Add-Content -LiteralPath $log -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date),$v) -Encoding UTF8 } catch {}
@@ -208,15 +216,16 @@ if($Uninstall){
     Login-Task $false
     Unregister-ScheduledTask -TaskName $bootTask -Confirm:$false -ErrorAction SilentlyContinue
     $folder=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KeySwitch'
-    foreach($name in @('KeySwitch.lnk','緊急恢復鍵盤.lnk','移除 KeySwitch.lnk')){
+    foreach($name in @('KeySwitch.lnk','KeyRelay.lnk','緊急恢復鍵盤.lnk','移除 KeySwitch.lnk','移除 KeyRelay.lnk','安裝選用鍵盤驅動.lnk','移除選用鍵盤驅動.lnk')){
       Remove-Item -LiteralPath (Join-Path $folder $name) -Force -ErrorAction SilentlyContinue
     }
     if((Test-Path $folder) -and !(Get-ChildItem -LiteralPath $folder -Force)){Remove-Item -LiteralPath $folder -Force}
     Notice '已停止自動切換、移除開機排程與開始功能表捷徑。第三方 Interception 驅動需使用 DriverRemove.cmd 另外移除。'
-    foreach($name in @('KeySwitch.exe','KeySwitch.ico','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','activity.log')){
+    foreach($name in @('KeySwitch.exe','KeySwitch.ico','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
       Remove-Item -LiteralPath (Join-Path $dir $name) -Force -ErrorAction SilentlyContinue
     }
     if((Test-Path $dir) -and !(Get-ChildItem -LiteralPath $dir -Force)){Remove-Item -LiteralPath $dir -Force}
+    Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KeySwitch' -Recurse -Force -ErrorAction SilentlyContinue
 
   }catch{Notice "移除未完成：$_" 'Error';exit 1}
   exit
@@ -245,6 +254,15 @@ if(!$script:cfg){$script:cfg=[pscustomobject]@{Internal='';External='';Armed=$fa
 foreach($property in (@{ShotKey=0;ShotOnlyUSB=$false;ShotReceiver=''}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
+if(!$script:cfg.PSObject.Properties['ShortcutRules']){
+  $initial=@()
+  if([int]$script:cfg.ShotKey -gt 0){
+    $initial+= [pscustomobject]@{Key=[int]$script:cfg.ShotKey;Modifiers=0;Action='Clipboard'}
+    $initial+= [pscustomobject]@{Key=[int]$script:cfg.ShotKey;Modifiers=8;Action='Save'}
+  }
+  $script:cfg | Add-Member -NotePropertyName 'ShortcutRules' -NotePropertyValue $initial
+}
+if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Member -NotePropertyName ShortcutsEnabled -NotePropertyValue $true}
 $script:armed=$false
 $script:baseline=$null
 $script:filter=$null
@@ -253,83 +271,88 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='KeySwitch 2.6.0 Beta | 鍵盤自動切換'
-$f.ClientSize=New-Object Drawing.Size(760,510)
-$f.MinimumSize=New-Object Drawing.Size(776,549)
+$f.Text='KeyRelay 3.0.0 Beta | 鍵盤管理'
+$f.ClientSize=New-Object Drawing.Size(780,530)
+$f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
 $f.Font=New-Object Drawing.Font('Microsoft JhengHei UI',10)
 $f.AutoScaleMode=[Windows.Forms.AutoScaleMode]::Dpi
-$f.BackColor=[Drawing.Color]::FromArgb(246,247,249)
+$dark=$false
+try{$dark=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0}catch{}
+$baseColor=if($dark){[Drawing.Color]::FromArgb(24,24,25)}else{[Drawing.Color]::FromArgb(249,248,246)}
+$ink=if($dark){[Drawing.Color]::FromArgb(241,240,238)}else{[Drawing.Color]::FromArgb(27,27,29)}
+$muted=if($dark){[Drawing.Color]::FromArgb(174,174,175)}else{[Drawing.Color]::FromArgb(104,104,107)}
+$surface=if($dark){[Drawing.Color]::FromArgb(41,41,43)}else{[Drawing.Color]::White}
+$line=if($dark){[Drawing.Color]::FromArgb(65,65,67)}else{[Drawing.Color]::FromArgb(220,219,216)}
+$primary=if($dark){[Drawing.Color]::FromArgb(242,241,239)}else{[Drawing.Color]::FromArgb(29,29,31)}
+$primaryText=if($dark){[Drawing.Color]::FromArgb(25,25,26)}else{[Drawing.Color]::White}
+$f.BackColor=$baseColor;$f.ForeColor=$ink
 function Label($t,$x,$y,$w,$h){
   $c=New-Object Windows.Forms.Label
-  $c.Text=$t;$c.Location=New-Object Drawing.Point($x,$y);$c.Size=New-Object Drawing.Size($w,$h);$f.Controls.Add($c);return $c
+  $c.Text=$t;$c.Location=New-Object Drawing.Point($x,$y);$c.Size=New-Object Drawing.Size($w,$h);$c.ForeColor=$ink;$f.Controls.Add($c);return $c
+}
+function Style-Button($c,[bool]$primaryButton=$false){
+  $c.FlatStyle='Flat';$c.FlatAppearance.BorderColor=$line;$c.FlatAppearance.BorderSize=1
+  $c.BackColor=$surface;$c.ForeColor=$ink
+  if($primaryButton){$c.BackColor=$primary;$c.ForeColor=$primaryText;$c.FlatAppearance.BorderSize=0}
 }
 function Button($t,$x,$y,$w,$h){
   $c=New-Object Windows.Forms.Button
-  $c.Text=$t;$c.Location=New-Object Drawing.Point($x,$y);$c.Size=New-Object Drawing.Size($w,$h);$f.Controls.Add($c);return $c
+  $c.Text=$t;$c.Location=New-Object Drawing.Point($x,$y);$c.Size=New-Object Drawing.Size($w,$h);Style-Button $c;$f.Controls.Add($c);return $c
 }
 function Combo($x,$y){
   $c=New-Object Windows.Forms.ComboBox
-  $c.DropDownStyle='DropDownList';$c.Location=New-Object Drawing.Point($x,$y);$c.Size=New-Object Drawing.Size(710,30);$c.DropDownWidth=1000;$f.Controls.Add($c);return $c
+  $c.DropDownStyle='DropDownList';$c.Location=New-Object Drawing.Point($x,$y);$c.Size=New-Object Drawing.Size(732,30);$c.DropDownWidth=1000;$c.BackColor=$surface;$c.ForeColor=$ink;$f.Controls.Add($c);return $c
 }
-$title=Label 'KeySwitch' 24 15 690 35
-$title.Font=New-Object Drawing.Font('Segoe UI',20,[Drawing.FontStyle]::Bold)
-$title.ForeColor=[Drawing.Color]::FromArgb(30,32,35)
-$status=Label '正在準備…' 24 57 710 34
+$brandPicture=New-Object Windows.Forms.PictureBox
+$brandPicture.Location=New-Object Drawing.Point(24,21);$brandPicture.Size=New-Object Drawing.Size(50,50)
+$brandPicture.SizeMode='Zoom'
+try{$brandIcon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'),(New-Object Drawing.Size(64,64)));$brandPicture.Image=$brandIcon.ToBitmap();$brandIcon.Dispose()}catch{}
+$f.Controls.Add($brandPicture)
+$title=Label 'KeyRelay' 88 15 475 41
+$title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
+$sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
+$sub.ForeColor=$muted
+$ver=Label '3.0.0 Beta' 627 26 125 26
+$ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
+$status=Label '正在準備…' 24 96 732 43
+$status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
 $scanProgress=New-Object Windows.Forms.ProgressBar
-$scanProgress.Location=New-Object Drawing.Point(24,94)
-$scanProgress.Size=New-Object Drawing.Size(710,8)
+$scanProgress.Location=New-Object Drawing.Point(24,139)
+$scanProgress.Size=New-Object Drawing.Size(732,6)
 $scanProgress.Style=[Windows.Forms.ProgressBarStyle]::Marquee
 $scanProgress.MarqueeAnimationSpeed=30
 $scanProgress.Visible=$false
 $f.Controls.Add($scanProgress)
-$status.ForeColor=[Drawing.Color]::FromArgb(28,88,70)
-$null=Label '1. 拔除 USB 接收器或中斷藍牙鍵盤，再按「斷開後掃描」。' 24 104 710 24
-$bBase=Button '斷開後掃描' 24 132 170 32
-$null=Label '2. 選擇 HPQ8001 內建鍵盤（測試版僅支援此機型）。' 24 177 710 24
-$in=Combo 24 204
-$null=Label '3. 插回接收器或連接藍牙鍵盤，按「連接後掃描」並選擇。' 24 246 710 24
-$bScan=Button '連接後掃描' 24 272 170 32
-$ex=Combo 24 310
-$null=Label '確認外接鍵盤能輸入文字（僅為人工測試，不會記錄）。' 24 350 710 24
+$null=Label '內建鍵盤（HPQ8001）' 24 160 460 25
+$bBase=Button '斷開後掃描' 586 152 170 34
+$in=Combo 24 190
+$caption1=Label '先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。' 24 225 732 24
+$caption1.ForeColor=$muted
+$null=Label '外接鍵盤' 24 263 460 25
+$bScan=Button '連接後掃描' 586 254 170 34
+$ex=Combo 24 292
+$caption2=Label '重新連接外接鍵盤並掃描；選擇後用下方欄位測試。' 24 328 732 24
+$caption2.ForeColor=$muted
 $test=New-Object Windows.Forms.TextBox
-$test.Location=New-Object Drawing.Point(24,377);$test.Size=New-Object Drawing.Size(710,30);$f.Controls.Add($test)
+$test.Location=New-Object Drawing.Point(24,356);$test.Size=New-Object Drawing.Size(732,30);$test.BackColor=$surface;$test.ForeColor=$ink;$f.Controls.Add($test)
 $startup=New-Object Windows.Forms.CheckBox
-$startup.Text='登入時啟動程式（屏蔽須手動啟用）';$startup.Location=New-Object Drawing.Point(24,414);$startup.Size=New-Object Drawing.Size(560,26);$startup.Checked=[bool]$script:cfg.Startup;$f.Controls.Add($startup)
-$bArm=Button '啟用輸入屏蔽' 24 455 200 38
-$bStop=Button '緊急恢復／暫停' 232 455 200 38
-$bHide=Button '縮小至系統匣' 440 455 170 38
-$bShot=Button '截圖設定' 616 455 118 38
-$bStop.ForeColor=[Drawing.Color]::DarkRed
-$bArm.FlatStyle='Flat'
-$bArm.BackColor=[Drawing.Color]::FromArgb(32,35,39)
-$bArm.ForeColor=[Drawing.Color]::White
-$bArm.FlatAppearance.BorderSize=0
-try{
-  $dark=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0
-  if($dark){
-    $f.BackColor=[Drawing.Color]::FromArgb(26,27,30)
-    $f.ForeColor=[Drawing.Color]::FromArgb(232,234,236)
-    foreach($control in $f.Controls){
-      $control.ForeColor=$f.ForeColor
-      if($control -is [Windows.Forms.Button] -or $control -is [Windows.Forms.ComboBox] -or $control -is [Windows.Forms.TextBox]){
-        $control.BackColor=[Drawing.Color]::FromArgb(44,46,50)
-        if($control -is [Windows.Forms.ComboBox]){$control.BackColor=[Drawing.Color]::White;$control.ForeColor=[Drawing.Color]::FromArgb(30,32,35)}
-      }
-    }
-    $title.ForeColor=$f.ForeColor;$status.ForeColor=[Drawing.Color]::FromArgb(142,218,176)
-    $bStop.ForeColor=[Drawing.Color]::FromArgb(255,170,170)
-    $bArm.BackColor=[Drawing.Color]::FromArgb(232,234,236)
-    $bArm.ForeColor=[Drawing.Color]::FromArgb(26,27,30)
-  }
-}catch{}
+$startup.Text='登入時啟動（屏蔽仍需手動啟用）';$startup.Location=New-Object Drawing.Point(24,400);$startup.Size=New-Object Drawing.Size(560,28);$startup.Checked=[bool]$script:cfg.Startup;$f.Controls.Add($startup)
+$bArm=Button '啟用輸入屏蔽' 24 447 190 42
+$bStop=Button '緊急恢復／暫停' 226 447 185 42
+$bShot=Button '快捷鍵管理' 423 447 175 42
+$bHide=Button '縮小至系統匣' 610 447 146 42
+Style-Button $bArm $true
+$bStop.ForeColor=if($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
+$footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證' 24 500 732 24
+$footer.ForeColor=$muted
 
 $tip=New-Object Windows.Forms.NotifyIcon
-if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='KeySwitch 鍵盤切換';$tip.Visible=$true
+if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='KeyRelay 鍵盤管理';$tip.Visible=$true
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $mOpen=$menu.Items.Add('開啟設定')
-$mShot=$menu.Items.Add('截圖快捷鍵設定')
-$mShotOff=$menu.Items.Add('關閉截圖快捷鍵')
+$mShot=$menu.Items.Add('快捷鍵管理')
+$mShotOff=$menu.Items.Add('暫停自訂快捷鍵')
 $mStop=$menu.Items.Add('緊急恢復／暫停')
 $mExit=$menu.Items.Add('恢復並離開')
 $tip.ContextMenuStrip=$menu
@@ -422,12 +445,15 @@ $script:shotLastChecked=[DateTime]::MinValue
 $script:shotStarted=[DateTime]::MinValue
 $script:shotConnected=$false
 $script:shotBluetoothContainer=[Guid]::Empty
-$script:shotChoices=[ordered]@{'關閉（原按鍵）'=0;'F8'=119;'F9'=120;'F10'=121;'F11'=122;'Insert'=45;'Home'=36;'End'=35;'Page Up'=33;'Page Down'=34;'Pause'=19;'Scroll Lock'=145}
+$script:shortcutEditing=$false
+$script:shortcutActions=[ordered]@{'全螢幕截圖（剪貼簿）'='Clipboard';'全螢幕截圖（儲存 PNG）'='Save';'開啟螢幕剪取'='Snip';'音量增加'='VolumeUp';'音量減少'='VolumeDown';'靜音／取消靜音'='Mute';'播放／暫停'='PlayPause';'上一首'='Previous';'下一首'='Next';'計算機'='Calculator';'檔案總管'='Explorer';'Windows 設定'='Settings';'鎖定電腦'='Lock'}
 try{
   Add-Type -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll' -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -474,39 +500,131 @@ namespace KeySwitch21 {
       usb=keyboard=IntPtr.Zero;DestroyHandle();
     }
   }
+  public sealed class ShortcutRule {
+    public uint Key {get;set;}
+    public uint Modifiers {get;set;}
+    public string Action {get;set;}
+  }
+  public sealed class CaptureBox : TextBox {
+    [DllImport("user32.dll")] static extern short GetKeyState(int key);
+    public uint CapturedKey {get;private set;}
+    public uint CapturedModifiers {get;private set;}
+    public bool MediaCommand {get;private set;}
+    public CaptureBox(){ReadOnly=true;ShortcutsEnabled=false;Text="點一下，再按組合鍵";}
+    public void SetCapture(uint key,uint modifiers) {
+      CapturedKey=key;CapturedModifiers=modifiers;MediaCommand=false;
+      Text=key==0?"點一下，再按組合鍵":HotkeyWindow.Describe(key,modifiers);
+    }
+    bool Detect(Keys data) {
+      uint key=(uint)(data&Keys.KeyCode), mods=0;
+      if((data&Keys.Alt)!=0)mods|=1;
+      if((data&Keys.Control)!=0)mods|=2;
+      if((data&Keys.Shift)!=0)mods|=4;
+      if(GetKeyState(91)<0||GetKeyState(92)<0)mods|=8;
+      if(key==16||key==17||key==18||key==91||key==92||(key>=160&&key<=165))return true;
+      SetCapture(key,mods);
+      return true;
+    }
+    protected override bool ProcessCmdKey(ref Message msg,Keys data) {
+      return Focused?Detect(data):base.ProcessCmdKey(ref msg,data);
+    }
+    protected override void OnKeyDown(KeyEventArgs e) {
+      if(Focused){Detect(e.KeyData);e.Handled=true;e.SuppressKeyPress=true;return;}
+      base.OnKeyDown(e);
+    }
+    protected override void WndProc(ref Message m) {
+      if(Focused && m.Msg==0x0319) {
+        int cmd=(int)((m.LParam.ToInt64()>>16)&0xFFF);
+        uint key=0;
+        switch(cmd){case 8:key=173;break;case 9:key=174;break;case 10:key=175;break;case 11:key=176;break;case 12:key=177;break;case 13:key=178;break;case 14:key=179;break;}
+        if(key!=0){SetCapture(key,0);MediaCommand=true;Text+="（可能僅為多媒體事件）";m.Result=new IntPtr(1);return;}
+      }
+      base.WndProc(ref m);
+    }
+  }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
-    const int WM_HOTKEY=0x0312, ID=0x4B53, SAVE_ID=0x4B54;
-    const uint MOD_NOREPEAT=0x4000, MOD_WIN=0x0008;
+    const int WM_HOTKEY=0x0312;
+    const uint MOD_NOREPEAT=0x4000;
     [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr hWnd,int id,uint modifiers,uint vk);
     [DllImport("user32.dll",SetLastError=true)] static extern bool UnregisterHotKey(IntPtr hWnd,int id);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool LockWorkStation();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SendMessageTimeout(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam,uint flags,uint timeout,out IntPtr result);
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref Guid folder,uint flags,IntPtr token,out IntPtr path);
-    public uint ActiveKey { get; private set; }
-    public bool SaveActive { get; private set; }
-    public int LastError { get; private set; }
-    public int LastSaveError { get; private set; }
+    readonly Dictionary<int,ShortcutRule> active=new Dictionary<int,ShortcutRule>();
+    public string LastReport {get;private set;}
+    public int ActiveCount {get{return active.Count;}}
+    public int FailureCount {get;private set;}
     public static string LastCaptureError { get; private set; }
     public static string LastSavedPath { get; private set; }
     public HotkeyWindow() { CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); }
-    public bool Activate(uint vk) {
-      if(vk!=ActiveKey) {
-        Stop();
-        if(vk==0) return true;
-        if(!RegisterHotKey(Handle,ID,MOD_NOREPEAT,vk)) { LastError=Marshal.GetLastWin32Error();return false; }
-        ActiveKey=vk;LastError=0;
+    public static string Describe(uint key,uint mods) {
+      string name=(key>=48&&key<=57)?((char)key).ToString():((Keys)key).ToString();
+      return ((mods&2)!=0?"Ctrl + ":"")+((mods&1)!=0?"Alt + ":"")+((mods&4)!=0?"Shift + ":"")+((mods&8)!=0?"Win + ":"")+name;
+    }
+    public static bool AllowedAction(string action) {
+      return Array.IndexOf(new[]{"Clipboard","Save","Snip","VolumeUp","VolumeDown","Mute","PlayPause","Previous","Next","Calculator","Explorer","Settings","Lock"},action)>=0;
+    }
+    public static bool AllowedKey(uint key,uint mods) {
+      if(mods>15||key==123)return false; // F12 is reserved by Windows.
+      if((key>=112&&key<=135)||key==45||key==36||key==35||key==33||key==34||key==19||key==145||(key>=173&&key<=183)||key==44)return true;
+      // Ordinary typing keys may never be swallowed by a bare key or Shift-only binding.
+      if((mods&11)==0)return false;
+      if(((key>=48&&key<=57)||(key>=65&&key<=90))||(key>=96&&key<=111)||(key>=186&&key<=222))return true;
+      return false;
+    }
+    public static string ValidateRules(ShortcutRule[] rules) {
+      if(rules==null||rules.Length>16)return "最多 16 組快捷鍵。";
+      var seen=new HashSet<uint>();
+      foreach(var r in rules) {
+        if(r==null||!AllowedKey(r.Key,r.Modifiers)||!AllowedAction(r.Action))return "無效或受保留的按鍵／功能。單鍵僅允許功能鍵、導覽鍵或多媒體鍵。";
+        if(!seen.Add((r.Modifiers<<16)|r.Key))return "快捷鍵重複："+Describe(r.Key,r.Modifiers);
       }
-      if(vk!=0 && !SaveActive) {
-        SaveActive=RegisterHotKey(Handle,SAVE_ID,MOD_NOREPEAT|MOD_WIN,vk);
-        LastSaveError=SaveActive?0:Marshal.GetLastWin32Error();
+      return null;
+    }
+    public bool ActivateRules(ShortcutRule[] rules) {
+      Stop();LastReport="";FailureCount=0;
+      string invalid=ValidateRules(rules);
+      if(invalid!=null){LastReport=invalid;return false;}
+      int id=0x4B60;
+      var bad=new List<string>();
+      foreach(var r in rules) {
+        if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))active.Add(id,new ShortcutRule{Key=r.Key,Modifiers=r.Modifiers,Action=r.Action});
+        else bad.Add(Describe(r.Key,r.Modifiers)+"（"+Marshal.GetLastWin32Error().ToString()+"）");
+        id++;
       }
-      // Keep the original clipboard shortcut even if the Win combination is reserved.
-      return true;
+      FailureCount=bad.Count;
+      LastReport=bad.Count==0?("已啟用 "+active.Count+" 組快捷鍵"):"已啟用 "+active.Count+" 組；無法註冊："+String.Join("、",bad.ToArray());
+      return bad.Count==0;
     }
     public void Stop() {
-      if(SaveActive) UnregisterHotKey(Handle,SAVE_ID);
-      if(ActiveKey!=0) UnregisterHotKey(Handle,ID);
-      SaveActive=false;ActiveKey=0;LastSaveError=0;
+      foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
+      active.Clear();
+    }
+    static void AppCommand(int command) {
+      IntPtr hwnd=GetForegroundWindow(), result;
+      if(hwnd==IntPtr.Zero||SendMessageTimeout(hwnd,0x0319,hwnd,new IntPtr(command<<16),2,350,out result)==IntPtr.Zero)
+        throw new InvalidOperationException("目前應用程式沒有回應多媒體指令。");
+    }
+    static void RunAction(string action) {
+      string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+      switch(action) {
+        case "Clipboard": if(!Capture())throw new InvalidOperationException(LastCaptureError);break;
+        case "Save": if(!SaveCapture())throw new InvalidOperationException(LastCaptureError);break;
+        case "Snip": Process.Start("ms-screenclip:");break;
+        case "VolumeUp": AppCommand(10);break;
+        case "VolumeDown": AppCommand(9);break;
+        case "Mute": AppCommand(8);break;
+        case "PlayPause": AppCommand(14);break;
+        case "Previous": AppCommand(12);break;
+        case "Next": AppCommand(11);break;
+        case "Calculator": Process.Start(Path.Combine(windows,"System32","calc.exe"));break;
+        case "Explorer": Process.Start(Path.Combine(windows,"explorer.exe"));break;
+        case "Settings": Process.Start("ms-settings:");break;
+        case "Lock": if(!LockWorkStation())throw new InvalidOperationException("無法鎖定電腦。");break;
+      }
     }
     static string ScreenshotsFolder() {
       Guid folder=new Guid("B7BEDE81-DF94-4682-A7D8-57A52620B86F");
@@ -572,13 +690,13 @@ namespace KeySwitch21 {
       }
     }
     protected override void WndProc(ref Message m) {
-      if(m.Msg==WM_HOTKEY && ActiveKey!=0 && ((m.LParam.ToInt64()>>16)&0xFFFF)==ActiveKey) {
-        int id=m.WParam.ToInt32();
-        if(id==ID || (id==SAVE_ID && SaveActive)) {
-          bool ok=id==SAVE_ID?SaveCapture():Capture();
-          if(!ok) MessageBox.Show("截圖失敗："+LastCaptureError,"KeySwitch");
-          return;
+      ShortcutRule r;
+      if(m.Msg==WM_HOTKEY && active.TryGetValue(m.WParam.ToInt32(),out r)) {
+        long l=m.LParam.ToInt64();
+        if(((l>>16)&0xFFFF)==r.Key && (l&15)==r.Modifiers) {
+          try{RunAction(r.Action);}catch(Exception e){MessageBox.Show(e.Message,"KeyRelay");}
         }
+        return;
       }
       base.WndProc(ref m);
     }
@@ -594,11 +712,11 @@ try{
   else{Log 'Device notifications unavailable; safety polling remains active'}
 }catch{Log "Device notification window unavailable: $_"}
 $shotForm=New-Object Windows.Forms.Form
-$shotForm.Text='截圖快捷鍵'
-$shotForm.ClientSize=New-Object Drawing.Size(530,286)
+$shotForm.Text='KeyRelay | 快捷鍵管理'
+$shotForm.ClientSize=New-Object Drawing.Size(700,510)
 $shotForm.FormBorderStyle='FixedDialog'
 $shotForm.MaximizeBox=$false;$shotForm.MinimizeBox=$false
-$shotForm.StartPosition='CenterScreen'
+$shotForm.StartPosition='CenterParent'
 $shotForm.Font=$f.Font;$shotForm.BackColor=$f.BackColor;$shotForm.ForeColor=$f.ForeColor
 function ShotLabel($text,$x,$y,$w,$h){
   $ctl=New-Object Windows.Forms.Label
@@ -606,37 +724,64 @@ function ShotLabel($text,$x,$y,$w,$h){
 }
 function ShotButton($text,$x,$y,$w,$h){
   $ctl=New-Object Windows.Forms.Button
-  $ctl.Text=$text;$ctl.Location=New-Object Drawing.Point($x,$y);$ctl.Size=New-Object Drawing.Size($w,$h);$shotForm.Controls.Add($ctl);return $ctl
+  $ctl.Text=$text;$ctl.Location=New-Object Drawing.Point($x,$y);$ctl.Size=New-Object Drawing.Size($w,$h);Style-Button $ctl;$shotForm.Controls.Add($ctl);return $ctl
 }
-$null=ShotLabel "單按選定的按鍵：全螢幕截圖到剪貼簿（Ctrl + V）。`nWin + 同一按鍵：全螢幕 PNG 儲存至圖片／螢幕擷取畫面。" 20 18 490 44
-$shotSelect=New-Object Windows.Forms.ComboBox
-$shotSelect.DropDownStyle='DropDownList';$shotSelect.Location=New-Object Drawing.Point(20,67);$shotSelect.Size=New-Object Drawing.Size(490,30)
-foreach($name in $script:shotChoices.Keys){[void]$shotSelect.Items.Add($name)}
-$shotForm.Controls.Add($shotSelect)
+$shotTitle=ShotLabel '快捷鍵' 24 18 650 32
+$shotTitle.Font=New-Object Drawing.Font('Microsoft JhengHei UI',17,[Drawing.FontStyle]::Bold)
+$null=ShotLabel '可設定最多 16 組快捷鍵。Fn 組合須由鍵盤傳送可辨識的按鍵；無訊號或系統保留鍵無法重新指定。' 24 57 650 48
+$shotList=New-Object Windows.Forms.ListBox
+$shotList.Location=New-Object Drawing.Point(24,111);$shotList.Size=New-Object Drawing.Size(652,158)
+$shotForm.Controls.Add($shotList)
+$null=ShotLabel '按鍵／組合鍵' 24 279 250 23
+$null=ShotLabel '執行功能' 322 279 350 23
+$shotCapture=$null
+if($script:shotHelper){$shotCapture=New-Object KeySwitch21.CaptureBox}
+else{$shotCapture=New-Object Windows.Forms.TextBox;$shotCapture.Enabled=$false}
+$shotCapture.Location=New-Object Drawing.Point(24,305);$shotCapture.Size=New-Object Drawing.Size(282,30);$shotForm.Controls.Add($shotCapture)
+$shotAction=New-Object Windows.Forms.ComboBox
+$shotAction.DropDownStyle='DropDownList';$shotAction.Location=New-Object Drawing.Point(322,305);$shotAction.Size=New-Object Drawing.Size(354,30)
+foreach($name in $script:shortcutActions.Keys){[void]$shotAction.Items.Add($name)}
+$shotAction.SelectedIndex=0;$shotForm.Controls.Add($shotAction)
+$shotAdd=ShotButton '新增' 24 345 90 32
+$shotEdit=ShotButton '修改選取' 124 345 110 32
+$shotDelete=ShotButton '刪除選取' 244 345 110 32
 $shotOnly=New-Object Windows.Forms.CheckBox
-$shotOnly.Text='只在指定外接鍵盤連接時啟用（USB／藍牙）';$shotOnly.Location=New-Object Drawing.Point(20,105);$shotOnly.Size=New-Object Drawing.Size(490,30);$shotForm.Controls.Add($shotOnly)
-$shotStatus=ShotLabel '尚未啟用' 20 141 490 74
-$shotApply=ShotButton '套用設定' 20 225 115 36
-$shotTest=ShotButton '測試複製' 145 225 115 36
-$shotSave=ShotButton '測試儲存' 270 225 115 36
-$shotClose=ShotButton '關閉視窗' 395 225 115 36
-if($dark){
-  foreach($c in $shotForm.Controls){
-    $c.ForeColor=[Drawing.Color]::FromArgb(232,234,236)
-    if($c -is [Windows.Forms.Button] -or $c -is [Windows.Forms.ComboBox]){$c.BackColor=[Drawing.Color]::FromArgb(44,46,50)}
+$shotOnly.Text='只在指定 USB／藍牙鍵盤連線時啟用';$shotOnly.Location=New-Object Drawing.Point(24,387);$shotOnly.Size=New-Object Drawing.Size(450,28);$shotForm.Controls.Add($shotOnly)
+$shotEnabled=New-Object Windows.Forms.CheckBox
+$shotEnabled.Text='啟用快捷鍵';$shotEnabled.Location=New-Object Drawing.Point(490,387);$shotEnabled.Size=New-Object Drawing.Size(180,28);$shotForm.Controls.Add($shotEnabled)
+$shotStatus=ShotLabel '尚未啟用' 24 419 652 42
+$shotApply=ShotButton '儲存並套用' 24 462 145 34
+Style-Button $shotApply $true
+$shotClose=ShotButton '取消／關閉' 531 462 145 34
+$shotTest=ShotButton '測試截圖' 181 462 110 34
+$shotSave=ShotButton '測試儲存' 303 462 110 34
+$script:editableRules=@()
+function Get-ShortcutRules($source){
+  $result=New-Object 'System.Collections.Generic.List[KeySwitch21.ShortcutRule]'
+  foreach($entry in @($source)){
+    if($null -eq $entry){continue}
+    $r=New-Object KeySwitch21.ShortcutRule
+    $r.Key=[uint32]$entry.Key;$r.Modifiers=[uint32]$entry.Modifiers;$r.Action=[string]$entry.Action
+    $result.Add($r)
   }
+  return $result.ToArray()
 }
-function Shot-Name([int]$key){
-  foreach($name in $script:shotChoices.Keys){if([int]$script:shotChoices[$name] -eq $key){return $name}}
-  return '關閉（原按鍵）'
+function Action-Name([string]$action){
+  foreach($name in $script:shortcutActions.Keys){if($script:shortcutActions[$name] -eq $action){return $name}}
+  return $action
+}
+function Render-Rules{
+  $shotList.Items.Clear()
+  foreach($r in $script:editableRules){[void]$shotList.Items.Add( ('{0}    →    {1}' -f [KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers),(Action-Name $r.Action)) )}
 }
 function Update-Shot([switch]$Force){
-  if(!$script:shotHelper){$shotStatus.Text='截圖快捷鍵元件不可用。可暫用 Win + Print Screen。';return}
+  if(!$script:shotHelper){$shotStatus.Text='快捷鍵元件不可用。';return}
+  if($script:shortcutEditing){return}
   try{
-    $key=[int]$script:cfg.ShotKey
-    if($script:shotChoices.Values -notcontains $key){$key=0}
+    [KeySwitch21.ShortcutRule[]]$rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
+    $requested=$rules.Count -gt 0 -and [bool]$script:cfg.ShortcutsEnabled
     $waiting=$false
-    if($key -ne 0 -and $script:cfg.ShotOnlyUSB){
+    if($requested -and $script:cfg.ShotOnlyUSB){
       $id=[string]$script:cfg.ShotReceiver
       if($Force -or $script:shotCheckedId -ne $id){
         $script:shotConnected=$false;$script:shotBluetoothContainer=[Guid]::Empty;$script:shotLastChecked=[DateTime]::MinValue
@@ -657,57 +802,103 @@ function Update-Shot([switch]$Force){
         $script:shotTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
       }
       if($script:shotBluetoothContainer -ne [Guid]::Empty -and ![KeySwitch22.DeviceProbe]::BluetoothConnected($script:shotBluetoothContainer)){$script:shotConnected=$false}
-      if(!(Safe-Id $id) -or !$script:shotConnected -or $age -gt 2500){$key=0;$waiting=$true}
+      if(!(Safe-Id $id) -or !$script:shotConnected -or $age -gt 2500){$requested=$false;$waiting=$true}
     }
-    if(!$Force -and $script:shotWanted -eq $key){return}
-    $script:shotWanted=$key
-    if(!$script:shotHelper.Activate([uint32]$key)){
-      $shotStatus.Text="快捷鍵被其他程式占用或無法註冊（$($script:shotHelper.LastError)）。請換一個按鍵。"
-    }elseif($waiting){$shotStatus.Text='指定外接鍵盤未連接，原按鍵功能已恢復。'}
-    elseif($key -eq 0){$shotStatus.Text='截圖快捷鍵已關閉，原按鍵功能已恢復。'}
-    elseif($script:shotHelper.SaveActive){$shotStatus.Text="已啟用：$(Shot-Name $key) → 剪貼簿；Win + $(Shot-Name $key) → 圖片／螢幕擷取畫面。"}
-    else{$shotStatus.Text="$(Shot-Name $key) 複製截圖已啟用；Win + $(Shot-Name $key) 無法註冊（$($script:shotHelper.LastSaveError)）。請換按鍵或關閉衝突的程式。"}
+    $wanted=if($requested){1}elseif($waiting){2}else{0}
+    if(!$Force -and $script:shotWanted -eq $wanted){return}
+    $script:shotWanted=$wanted
+    if(!$requested){$script:shotHelper.Stop();$shotStatus.Text=if($waiting){'指定外接鍵盤未連接，快捷鍵已暫停。'}else{'快捷鍵已關閉。'};return}
+    [void]$script:shotHelper.ActivateRules($rules)
+    $shotStatus.Text=$script:shotHelper.LastReport
   }catch{
     $script:shotHelper.Stop();$script:shotWanted=-1
-    $shotStatus.Text='無法確認外接鍵盤狀態，已暫停截圖快捷鍵。'
+    $shotStatus.Text='無法確認快捷鍵或外接鍵盤狀態，已暫停快捷鍵。'
   }
 }
 function Open-Shot{
-  $shotForm.DialogResult=[Windows.Forms.DialogResult]::None
-  $shotSelect.SelectedItem=Shot-Name ([int]$script:cfg.ShotKey)
-  $shotOnly.Checked=[bool]$script:cfg.ShotOnlyUSB
-  Update-Shot -Force
-  $shotForm.ShowDialog() | Out-Null
+  if(!$script:shotHelper){State '快捷鍵模組無法載入，請重新安裝。';return}
+  $script:shortcutEditing=$true
+  $script:shotHelper.Stop()
+  try{
+    $script:editableRules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
+    Render-Rules
+    $shotCapture.SetCapture(0,0)
+    $shotOnly.Checked=[bool]$script:cfg.ShotOnlyUSB
+    $shotEnabled.Checked=[bool]$script:cfg.ShortcutsEnabled
+    $shotStatus.Text='編輯時暫停快捷鍵，以便偵測按鍵。'
+    $shotForm.DialogResult=[Windows.Forms.DialogResult]::None
+    [void]$shotForm.ShowDialog($f)
+  }finally{
+    $script:shortcutEditing=$false
+    Update-Shot -Force
+    State $shotStatus.Text
+  }
 }
+function Edit-Rule([bool]$replace){
+  try{
+    if(!$shotCapture.CapturedKey){throw '請先點選按鍵欄，再按下要設定的按鍵或 Fn 組合。'}
+    if($replace -and $shotList.SelectedIndex -lt 0){throw '請先選擇要修改的規則。'}
+    $rule=New-Object KeySwitch21.ShortcutRule
+    $rule.Key=$shotCapture.CapturedKey;$rule.Modifiers=$shotCapture.CapturedModifiers;$rule.Action=$script:shortcutActions[[string]$shotAction.SelectedItem]
+    $new=@($script:editableRules)
+    if($replace){$new[$shotList.SelectedIndex]=$rule}else{$new+= $rule}
+    [KeySwitch21.ShortcutRule[]]$typed=@($new)
+    $issue=[KeySwitch21.HotkeyWindow]::ValidateRules($typed)
+    if($issue){throw $issue}
+    $script:editableRules=$new
+    Render-Rules
+    $shotCapture.SetCapture(0,0)
+    $shotStatus.Text='已修改清單。按「儲存並套用」生效。'
+  }catch{$shotStatus.Text=$_.Exception.Message}
+}
+$shotList.Add_SelectedIndexChanged({
+  if($shotList.SelectedIndex -lt 0){return}
+  $r=$script:editableRules[$shotList.SelectedIndex]
+  $shotCapture.SetCapture($r.Key,$r.Modifiers)
+  $shotAction.SelectedItem=Action-Name $r.Action
+})
+$shotAdd.Add_Click({Edit-Rule $false})
+$shotEdit.Add_Click({Edit-Rule $true})
+$shotDelete.Add_Click({
+  $idx=$shotList.SelectedIndex
+  if($idx -lt 0){return}
+  $next=@()
+  for($i=0;$i -lt $script:editableRules.Count;$i++){if($i -ne $idx){$next+= $script:editableRules[$i]}}
+  $script:editableRules=$next;Render-Rules;$shotCapture.SetCapture(0,0)
+})
 $shotApply.Add_Click({
   try{
-    if(!$shotSelect.SelectedItem){throw '請選擇按鍵。'}
-    $key=[int]$script:shotChoices[[string]$shotSelect.SelectedItem]
+    [KeySwitch21.ShortcutRule[]]$rules=@($script:editableRules)
+    $issue=[KeySwitch21.HotkeyWindow]::ValidateRules($rules)
+    if($issue){throw $issue}
     $id=[string]$script:cfg.ShotReceiver
-    if($key -ne 0 -and $shotOnly.Checked){
+    if($rules.Count -gt 0 -and $shotEnabled.Checked -and $shotOnly.Checked){
       if($ex.SelectedItem -and (Safe-Id $ex.SelectedItem.Id)){$id=$ex.SelectedItem.Id}
       elseif(Safe-Id $script:cfg.External){$id=$script:cfg.External}
-      if(!(Safe-Id $id)){throw '請先在主視窗完成斷開／連接掃描並選擇外接鍵盤，或取消只限接收器。'}
+      if(!(Safe-Id $id)){throw '請先選擇外接 USB／藍牙鍵盤，或取消連線限定。'}
     }
-    $script:cfg.ShotKey=$key;$script:cfg.ShotOnlyUSB=$shotOnly.Checked;$script:cfg.ShotReceiver=$id
+    $script:cfg.ShortcutRules=@($rules);$script:cfg.ShortcutsEnabled=$shotEnabled.Checked
+    $script:cfg.ShotOnlyUSB=$shotOnly.Checked;$script:cfg.ShotReceiver=$id
     Save-Config
-    Update-Shot -Force
+    $shotForm.DialogResult=[Windows.Forms.DialogResult]::OK
   }catch{$shotStatus.Text=$_.Exception.Message}
 })
 $shotTest.Add_Click({
-  if(!$script:shotHelper){$shotStatus.Text='截圖元件不可用。';return}
-  if([KeySwitch21.HotkeyWindow]::Capture()){$shotStatus.Text='完整螢幕已複製到剪貼簿，請按 Ctrl + V 貼上。'}else{$shotStatus.Text="截圖失敗：$([KeySwitch21.HotkeyWindow]::LastCaptureError)"}
+  if([KeySwitch21.HotkeyWindow]::Capture()){$shotStatus.Text='已複製完整螢幕到剪貼簿。'}else{$shotStatus.Text=[KeySwitch21.HotkeyWindow]::LastCaptureError}
 })
 $shotSave.Add_Click({
-  if(!$script:shotHelper){$shotStatus.Text='截圖元件不可用。';return}
-  if([KeySwitch21.HotkeyWindow]::SaveCapture()){$shotStatus.Text="已儲存：$([KeySwitch21.HotkeyWindow]::LastSavedPath)"}else{$shotStatus.Text="截圖失敗：$([KeySwitch21.HotkeyWindow]::LastCaptureError)"}
+  if([KeySwitch21.HotkeyWindow]::SaveCapture()){$shotStatus.Text="已儲存：$([KeySwitch21.HotkeyWindow]::LastSavedPath)"}else{$shotStatus.Text=[KeySwitch21.HotkeyWindow]::LastCaptureError}
 })
 $shotClose.Add_Click({$shotForm.DialogResult=[Windows.Forms.DialogResult]::Cancel})
 $bShot.Add_Click({Open-Shot})
 $mShot.Add_Click({Open-Shot})
 $mShotOff.Add_Click({
-  try{$script:cfg.ShotKey=0;Update-Shot -Force;Save-Config;State '截圖快捷鍵已關閉。'}catch{State "無法儲存快捷鍵設定：$_"}
+  try{$script:cfg.ShortcutsEnabled=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
+foreach($c in $shotForm.Controls){
+  if($c -isnot [Windows.Forms.Button]){$c.ForeColor=$ink}
+  if($c -is [Windows.Forms.ComboBox] -or $c -is [Windows.Forms.TextBox] -or $c -is [Windows.Forms.ListBox]){$c.BackColor=$surface}
+}
 
 # Bluetooth connection proof. A paired device is not necessarily connected.
 # Query both protocols without initiating a connection or pairing. UI stays non-blocking.
@@ -915,7 +1106,7 @@ try{
 $timer.Start()
 try{
   # A tray-only context starts hidden if login auto-start was requested.
-  $f.Add_Shown({if($AtLogon -and ($script:armed -or [int]$script:cfg.ShotKey -gt 0)){$f.Hide()}})
+  $f.Add_Shown({if($AtLogon -and ($script:armed -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}})
   [Windows.Forms.Application]::Run($f)
 }finally{
   if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000)}
@@ -923,6 +1114,7 @@ try{
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $shotForm.Dispose()
+  if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
   try{With-Lock {Restore-Inner}}catch{Log "Final recovery error: $_"}
   $uiMutex.ReleaseMutex();$uiMutex.Dispose()
