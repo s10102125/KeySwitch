@@ -1,0 +1,348 @@
+﻿// KeySwitch 2.4.1 experimental: one locally selected HP PS/2 keyboard only.
+// Uses the public Interception 1.0.1 API. No key contents are logged or saved.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace KeySwitch23
+{
+    public sealed class HpInputFilter
+    {
+        private readonly string dll, internalId, usbId, pauseFile, usbVidPid;
+        private volatile bool stop, running, blocked;
+        private volatile bool awaitingProof;
+        private int deviceRevision;
+        public bool IsAwaitingProof { get { return awaitingProof; } }
+        // The UI increments this on WM_DEVICECHANGE; the worker owns the driver context.
+        public void NotifyDeviceChange(){Interlocked.Increment(ref deviceRevision);}
+        private volatile string status = "準備中";
+        private Thread worker;
+        public bool IsRunning { get { return running; } }
+        public bool IsBlocked { get { return blocked; } }
+        public string Status { get { return status; } }
+        public HpInputFilter(string dllPath,string builtIn,string external,string pausePath)
+        {
+            if(!IsHpInstance(builtIn))
+                throw new ArgumentException("本試驗版只允許 HP ACPI HPQ8001 內建鍵盤。");
+            Match m=Regex.Match(external??"", @"VID_[0-9A-F]{4}&PID_[0-9A-F]{4}",RegexOptions.IgnoreCase);
+            if(!m.Success)throw new ArgumentException("無法確認外接 USB 鍵盤的 VID/PID。");
+            dll=dllPath;internalId=builtIn;usbId=external;pauseFile=pausePath;usbVidPid=m.Value;
+        }
+        public void Start()
+        {
+            if(running)throw new InvalidOperationException("已經執行中。");
+            stop=false;running=true;
+            worker=new Thread(Run);worker.IsBackground=true;worker.Name="KeySwitch HP keyboard filter";worker.Start();
+        }
+        public void RequestStop(){stop=true;}
+        public bool WaitStopped(int milliseconds){return worker==null||worker.Join(milliseconds);}
+        private bool StopRequested(){return stop||File.Exists(pauseFile);}
+        private static bool Eq(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+        private bool ValidSnapshot(KeySwitch22.KeyboardInfo[] devices)
+        {
+            bool a=false,b=false;
+            foreach(var d in devices)
+            {
+                if(Eq(d.InstanceId,internalId)&&d.Kind=="Internal"&&d.Problem==0)a=true;
+                if(Eq(d.InstanceId,usbId)&&d.Kind=="USB"&&d.Problem==0)b=true;
+            }
+            return a&&b;
+        }
+        static bool IsHpInstance(string s)
+        {
+            return !String.IsNullOrEmpty(s) &&
+                (s.StartsWith(@"ACPI\HPQ8001\",StringComparison.OrdinalIgnoreCase) ||
+                 s.StartsWith(@"ACPI\VEN_HPQ&DEV_8001\",StringComparison.OrdinalIgnoreCase));
+        }
+        static bool IsHpId(string s)
+        {
+            return Eq(s,@"ACPI\HPQ8001") || Eq(s,@"ACPI\VEN_HPQ&DEV_8001") || IsHpInstance(s);
+        }
+        private bool StillTarget(Api api,IntPtr context,int device)
+        {
+            if(device<1||device>10)return false;
+            bool hp=false;
+            foreach(string id in api.HardwareIds(context,device)){
+                if(id.IndexOf(usbVidPid,StringComparison.OrdinalIgnoreCase)>=0)return false;
+                if(IsHpId(id))hp=true;
+            }
+            return hp;
+        }
+        int FindDevice(Api api,IntPtr context)
+        {
+            int target=0,count=0;bool ext=false;
+            for(int d=1;d<=10;d++)
+            {
+                if(api.GetFilter(context,d)!=0)throw new InvalidOperationException("已有其他輸入過濾程式使用鍵盤，拒絕重疊屏蔽。");
+                string[] ids=api.HardwareIds(context,d);
+                bool hp=false, external=false;
+                foreach(string id in ids)
+                {
+                    if(IsHpId(id)) hp=true;
+                    if(id.IndexOf(usbVidPid,StringComparison.OrdinalIgnoreCase)>=0) external=true;
+                }
+                if(hp){target=d;count++;}
+                if(external && !hp)ext=true;
+            }
+            if(count!=1)throw new InvalidOperationException("Interception 未能唯一識別 HPQ8001 內建鍵盤。");
+            if(!ext)throw new InvalidOperationException("Interception 未能識別所選外接鍵盤。請重新開機或移除不相容驅動。");
+            return target;
+        }
+        void Release(Api api,ref IntPtr context,ref int target)
+        {
+            blocked=false;awaitingProof=false;
+            if(context==IntPtr.Zero)return;
+            try {
+                if(target>0){
+                    int chosen=target;
+                    Api.Predicate only=delegate(int d){return d==chosen?1:0;};
+                    api.SetFilter(context,only,0);
+                    // Drain only already-pending packets from the targeted device.
+                    // They were generated while the internal keyboard was being suppressed.
+                    IntPtr stroke=Marshal.AllocHGlobal(32);
+                    try{
+                        for(int i=0;i<64;i++){
+                            int d=api.Wait(context,0); if(d==0)break;
+                            if(d<1||d>20)break;
+                            if(api.Receive(context,d,stroke,1)<=0)break;
+                            if(d!=chosen||!StillTarget(api,context,d))api.Send(context,d,stroke,1);
+                        }
+                    } finally{Marshal.FreeHGlobal(stroke);}
+                }
+            } finally {
+                api.Destroy(context);context=IntPtr.Zero;target=0;
+            }
+        }
+        private void Run()
+        {
+            IntPtr context=IntPtr.Zero,stroke=IntPtr.Zero;
+            int target=0;
+            Api api=null;
+            try
+            {
+                status="正在檢查驅動及指定接收器…";
+                api=new Api(dll);
+                stroke=Marshal.AllocHGlobal(32);
+                var watch=Stopwatch.StartNew();
+                long lastSafe=-10000,nextProbe=0,started=0,proofDeadline=0;
+                int revision=Interlocked.CompareExchange(ref deviceRevision,0,0);
+                bool valid=false,obsolete=false,provedInSession=false;
+                // Only an ephemeral scan code is kept for a down/up pairing. No input is logged.
+                int proofKey=-1;
+                Task<KeySwitch22.KeyboardInfo[]> pending=null;
+                while(!StopRequested())
+                {
+                    long now=watch.ElapsedMilliseconds;
+                    int currentRevision=Interlocked.CompareExchange(ref deviceRevision,0,0);
+                    if(currentRevision!=revision){
+                        revision=currentRevision;
+                        valid=false;obsolete=pending!=null;proofKey=-1;proofDeadline=0;
+                        Release(api,ref context,ref target);
+                        lastSafe=-10000;nextProbe=now+180;
+                        status="裝置已變更・正在安全確認接收器…";
+                    }
+                    if(pending==null && now>=nextProbe){
+                        started=now;obsolete=false;
+                        pending=KeySwitch22.DeviceProbe.SnapshotAsync();
+                    }
+                    if(pending!=null && pending.IsCompleted){
+                        if(!obsolete){
+                            valid=ValidSnapshot(pending.Result);
+                            if(valid)lastSafe=watch.ElapsedMilliseconds;
+                            if(!valid && context!=IntPtr.Zero){
+                                Release(api,ref context,ref target);
+                                proofKey=-1;proofDeadline=0;
+                            }
+                            // Slow safety fallback even if USB notifications are not delivered.
+                            nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
+                        }
+                        pending=null;obsolete=false;
+                    }
+                    if(pending!=null && now-started>1500){
+                        Release(api,ref context,ref target);
+                        throw new TimeoutException("裝置檢查逾時，已解除屏蔽。");
+                    }
+                    if(context!=IntPtr.Zero && (!valid||now-lastSafe>2100)){
+                        Release(api,ref context,ref target);
+                        proofKey=-1;proofDeadline=0;
+                        if(valid)throw new TimeoutException("裝置確認已過期，已解除屏蔽。");
+                    }
+                    if(valid && context==IntPtr.Zero && now-lastSafe<=1000){
+                        status="正在確認 HP 內建鍵盤和 USB 鍵盤…";
+                        context=api.Create();
+                        if(context==IntPtr.Zero)throw new InvalidOperationException("Interception 驅動未載入、被阻擋或已被其他程式使用。");
+                        target=FindDevice(api,context);
+                        Task<KeySwitch22.KeyboardInfo[]> confirmation=KeySwitch22.DeviceProbe.SnapshotAsync();
+                        if(!confirmation.Wait(1200)){
+                            Release(api,ref context,ref target);
+                            throw new TimeoutException("裝置確認逾時。");
+                        }
+                        if(!ValidSnapshot(confirmation.Result)||StopRequested()||
+                           Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision){
+                            Release(api,ref context,ref target);
+                            if(StopRequested())break;
+                            valid=false;lastSafe=-10000;nextProbe=watch.ElapsedMilliseconds+180;
+                            continue;
+                        }
+                        lastSafe=watch.ElapsedMilliseconds;valid=true;
+                        int chosen=target;
+                        Api.Predicate only=delegate(int d){return d==chosen?1:0;};
+                        const ushort physical=0x000f;
+                        api.SetFilter(context,only,0xffff);
+                        ushort first=api.GetFilter(context,target),accepted=first;
+                        // A nonzero partial mask is a genuine mismatch; retry only with defined bits.
+                        if(accepted!=0 && (accepted&physical)!=physical){
+                            api.SetFilter(context,only,0);
+                            ushort cleared=api.GetFilter(context,target);
+                            if(cleared!=0)throw new InvalidOperationException(
+                                String.Format("屏蔽驗證失敗：ALL=0x{0:X4}，清除=0x{1:X4}。",first,cleared));
+                            if(StopRequested())break;
+                            api.SetFilter(context,only,0x007f);
+                            accepted=api.GetFilter(context,target);
+                            if((accepted&physical)!=physical)throw new InvalidOperationException(
+                                String.Format("驅動拒絕完整屏蔽：ALL=0x{0:X4}，有效遮罩=0x{1:X4}。",first,accepted));
+                        }
+                        if(StopRequested())break;
+                        for(int d=1;d<=10;d++){
+                            if(d!=target&&api.GetFilter(context,d)!=0)
+                                throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
+                        }
+                        if(Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision)continue;
+                        proofKey=-1;
+                        if(accepted==0){
+                            // Some driver versions return zero even though ALL was requested.
+                            // Do NOT call that success. Prove actual target-only input interception
+                            // using a physical key down/up pair; never suppress a different device.
+                            awaitingProof=true;blocked=false;
+                            if(!provedInSession){
+                                proofDeadline=watch.ElapsedMilliseconds+15000;
+                                status="驅動回讀為 0・15 秒內請按一下內建鍵盤英文字母進行驗證";
+                            }else{
+                                proofDeadline=0;
+                                status="接收器已連接・等候實際內建按鍵訊號驗證";
+                            }
+                        }else{
+                            awaitingProof=false;blocked=true;proofDeadline=0;provedInSession=true;
+                            status=String.Format("接收器已連接・HP 內建鍵盤屏蔽中 (0x{0:X4})",accepted);
+                        }
+                    }
+                    if(context!=IntPtr.Zero){
+                        if(awaitingProof&&proofDeadline>0&&watch.ElapsedMilliseconds>proofDeadline)
+                            throw new InvalidOperationException("驅動回讀 0x0000，未收到內建按鍵訊號，已解除屏蔽。");
+                        int d=api.Wait(context,40);
+                        if(d>=1&&d<=20){
+                            int n=api.Receive(context,d,stroke,1);
+                            if(n>0){
+                                bool changed=Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision;
+                                bool verified=(d==target&&StillTarget(api,context,d));
+                                if(!verified||StopRequested()||changed){
+                                    // Forward everything not positively identified as the chosen keyboard.
+                                    if(api.Send(context,d,stroke,1)!=1)
+                                        throw new InvalidOperationException("驅動無法轉發非目標封包。");
+                                    if(d==target&&!verified)throw new InvalidOperationException("內建鍵盤識別已變更，已停止。");
+                                }else if(awaitingProof){
+                                    // InterceptionKeyStroke: unsigned short code; unsigned short state;
+                                    // a matching, non-extended down/up pair proves actual packet delivery.
+                                    int code=(ushort)Marshal.ReadInt16(stroke,0);
+                                    int state=(ushort)Marshal.ReadInt16(stroke,2);
+                                    if(code!=0&&(state&0xfffe)==0){
+                                        if((state&1)==0)proofKey=code;
+                                        else if(proofKey==code){
+                                            proofKey=-1;proofDeadline=0;awaitingProof=false;
+                                            blocked=true;provedInSession=true;
+                                            status="接收器已連接・已驗證內建鍵盤實際輸入屏蔽";
+                                        }
+                                    }
+                                }
+                                // Positively identified internal packets are discarded in memory.
+                            }
+                        }
+                    }else{
+                        if(!valid && pending==null)status="等候外接 USB 鍵盤・內建鍵盤未屏蔽";
+                        Thread.Sleep(40);
+                    }
+                }
+                status="已暫停・內建鍵盤未屏蔽";
+            }catch(Exception e){status="屏蔽已停止："+e.GetBaseException().Message;}
+            finally
+            {
+                if(api!=null){try{Release(api,ref context,ref target);}catch{status="解除屏蔽未確認，請重新開機並移除驅動。";}api.Dispose();}
+                if(stroke!=IntPtr.Zero)Marshal.FreeHGlobal(stroke);
+                blocked=false;awaitingProof=false;running=false;
+            }
+        }
+
+        private sealed class Api:IDisposable
+        {
+            [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+            static extern IntPtr LoadLibraryExW(string path,IntPtr file,uint flags);
+            [DllImport("kernel32.dll",CharSet=CharSet.Ansi,SetLastError=true,ExactSpelling=true)]
+            static extern IntPtr GetProcAddress(IntPtr module,string name);
+            [DllImport("kernel32.dll")]static extern bool FreeLibrary(IntPtr m);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int Predicate(int d);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate IntPtr CreateFn();
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void DestroyFn(IntPtr c);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void SetFilterFn(IntPtr c,Predicate p,ushort mask);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate ushort GetFilterFn(IntPtr c,int d);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int WaitFn(IntPtr c,uint ms);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int StrokeFn(IntPtr c,int d,IntPtr s,uint n);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate uint IdFn(IntPtr c,int d,IntPtr buffer,uint size);
+            public readonly CreateFn Create;
+            public readonly DestroyFn Destroy;
+            public readonly SetFilterFn SetFilter;
+            public readonly GetFilterFn GetFilter;
+            public readonly WaitFn Wait;
+            public readonly StrokeFn Receive,Send;
+            private readonly IdFn Hardware;
+            IntPtr module;
+            T Bind<T>(string name) where T:class
+            {
+                IntPtr p=GetProcAddress(module,name);
+                if(p==IntPtr.Zero)throw new EntryPointNotFoundException(name);
+                return Marshal.GetDelegateForFunctionPointer(p,typeof(T)) as T;
+            }
+            public Api(string path)
+            {
+                if(!File.Exists(path))throw new FileNotFoundException("尚未安裝 Interception 驅動，請執行 DriverSetup.cmd。");
+                if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("驅動函式庫路徑安全檢查未通過。");
+                using(var sha=SHA256.Create())using(var f=File.OpenRead(path))
+                {
+                    string digest=BitConverter.ToString(sha.ComputeHash(f)).Replace("-","");
+                    if(!Eq(digest,"AB88164C11B1B48488772D4C3BFAA4509D5B0AE9DBC5A691DC4F96F0260443C8"))
+                        throw new InvalidOperationException("Interception DLL 版本不符合已知官方 1.0.1 檔案雜湊。");
+                }
+                module=LoadLibraryExW(path,IntPtr.Zero,0x100|0x800);
+                if(module==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                try{
+                    Create=Bind<CreateFn>("interception_create_context");
+                    Destroy=Bind<DestroyFn>("interception_destroy_context");
+                    SetFilter=Bind<SetFilterFn>("interception_set_filter");
+                    GetFilter=Bind<GetFilterFn>("interception_get_filter");
+                    Wait=Bind<WaitFn>("interception_wait_with_timeout");
+                    Send=Bind<StrokeFn>("interception_send");
+                    Receive=Bind<StrokeFn>("interception_receive");
+                    Hardware=Bind<IdFn>("interception_get_hardware_id");
+                }catch{FreeLibrary(module);module=IntPtr.Zero;throw;}
+            }
+            public string[] HardwareIds(IntPtr c,int d)
+            {
+                var size=4096;IntPtr b=Marshal.AllocHGlobal(size);
+                try{
+                    var bytes=new byte[size];Marshal.Copy(bytes,0,b,size);
+                    uint n=Hardware(c,d,b,(uint)size);
+                    if(n==0||n>size)return new string[0];
+                    Marshal.Copy(b,bytes,0,(int)n);
+                    return Encoding.Unicode.GetString(bytes,0,(int)n).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries);
+                }finally{Marshal.FreeHGlobal(b);}
+            }
+            public void Dispose(){if(module!=IntPtr.Zero){FreeLibrary(module);module=IntPtr.Zero;}}
+        }
+    }
+}

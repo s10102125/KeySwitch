@@ -1,0 +1,89 @@
+﻿KeySwitch 2.4.1 Beta｜HP Victus 15 內建鍵盤輸入屏蔽
+
+【本版是試驗版，先閱讀】
+上一版 PnPUtil 錯誤 0xE0000231 代表內建 PS/2 鍵盤不能以一般方式停用。
+新版本改使用第三方 Interception 1.0.1 來篩選指定 HPQ8001 鍵盤輸入。
+不再強制停用裝置、不會更改記憶體完整性、Secure Boot 或防毒設定。
+原作者只聲明測試到 Windows 10；此驅動可能無法在 Windows 11 載入。
+頻繁拔插鍵盤/滑鼠或休眠喚醒，舊驅動可能讓裝置在重開機前無法使用。
+有遊戲反作弊軟體會拒絕該驅動。若出問題，請移除驅動並重開機，
+不要為相容性解除 Windows 其他安全設定或繞過遊戲反作弊。
+本版僅為限制風險的測試，未在 Windows 實機編譯或運行。
+請先保留可用的滑鼠、觸控板、外接鍵盤並儲存重要工作。
+
+【從 2.3、2.3.1 或 2.4 更新至 2.4.1】
+從系統匣選「恢復並離開」，解壓縮新版後執行 Install.cmd。
+2.4.1 修正裝置路徑比對語法錯誤，改用字面前綴檢查。
+已有 Interception 驅動不必重複安裝；請勿同時開啟其他鍵盤過濾程式。
+本版參考 LaptopKeyboardAutoToggle 的 USB 裝置通知及按鍵訊號過濾方式，
+但保留只針對唯一 HPQ8001 內建鍵盤的限制，不攔截所有鍵盤。
+接收器插拔會即時觸發裝置確認，另有低頻安全掃描備援。
+若驅動回讀為 0x0000，必須在 15 秒內按一下並放開「筆電內建鍵盤」的
+英文字母；程式要收到同一按鍵的按下及放開訊號才顯示已驗證。
+如果未收到任何訊號，會解除過濾並報錯，不宣稱成功。
+成功驗證後，同一次開啟程式期間再次插入接收器會重新確認硬體，
+並在下一個內建鍵盤實際按鍵訊號到達時完成再驗證。
+實際訊號測試不能證明所有功能鍵及延伸鍵皆有效；請自行測試。
+退出或暫停時會釋放過濾情境，拔除接收器會回復原本的鍵盤輸入。
+不保證 Windows 11 支援舊驅動；若仍失敗請停止測試並移除驅動。
+
+參考開源專案： https://github.com/tanim913/LaptopKeyboardAutoToggle
+本版保留原 KeySwitch 程式，獨立實作其事件驅動架構，沒有複製作者程式碼。
+Microsoft 裝置介面通知參考：
+https://learn.microsoft.com/windows/win32/devio/registering-for-device-notification
+https://learn.microsoft.com/windows-hardware/drivers/install/guid-devinterface-keyboard
+
+【全螢幕截圖】
+主視窗「截圖設定」：選擇原本想用的快捷鍵，點「套用設定」。
+此後按一下該鍵即擷取目前所有螢幕到 Windows 剪貼簿。
+不開啟剪取工具、不選取範圍、不另存檔案，直接 Ctrl + V 貼上。
+若要截圖自動儲存成檔案，也可使用 Windows 自帶的 Win + Print Screen。
+部分受保護的影片或安全桌面可能無法擷取，屬 Windows 限制。
+更新保留既有快捷鍵設定；若之前沒有設定，請先選取按鍵。
+可單獨使用截圖功能，不必啟用內建鍵盤屏蔽或安裝驅動。
+
+【首次安裝流程】
+1. 舊 KeySwitch 系統匣選「恢復並離開」，完整解壓縮本資料夾。
+2. 執行 Install.cmd，接受 UAC，讓 Windows 自己編譯及安裝桌面工具。
+3. 安裝完成會顯示 KeySwitch 2.4.1。先從系統匣「恢復並離開」。
+4. 執行 DriverSetup.cmd。只有同意風險後才下載官方第三方發行包。
+   若無法下載，請自行從下方官方發行頁下載 Interception.zip，
+   由安裝工具選取該 ZIP。下載及原始 DLL/安裝器皆會核對已公開
+   的 v1.0.1 檔案 SHA-256 數值；不符合便停止，不會執行不同檔案。
+5. 驅動安裝工具嘗試建立系統還原點。若不能確認，會另行詢問。
+   完成官方安裝程式後，請儲存工作、手動重新開機。
+6. 從開始功能表搜尋 KeySwitch。拔除接收器，按「拔除後掃描」，
+   選擇 Standard PS/2 Keyboard | ACPI\HPQ8001...。
+7. 插回接收器，按「插入後掃描」，選擇新增 USB 鍵盤介面。
+8. 確認外接鍵盤、滑鼠皆正常，用外接鍵盤在測試欄輸入數字，
+   點「啟用輸入屏蔽」，確認安全警告。
+9. 工具會檢查原生 Windows 裝置清單與 Interception 的硬體識別
+   是否同時匹配，只有唯一 HPQ8001 與有效外接鍵盤才設置過濾。
+   試按內建鍵盤確認不再輸入；確認外接鍵盤仍正常，
+   拔出接收器驗證內建鍵盤恢復，再插回測試一次。
+10. 若驅動識別不到裝置、錯誤或逾時，工具會停止屏蔽而非強制停用。
+    此測試版的「登入時啟動程式」不會自行屏蔽，需手動按啟用，
+    避免重開機登入時誤鎖鍵盤。
+11. 截圖快捷鍵仍可獨立使用。
+
+【停止屏蔽／緊急復原】
+- 拔掉 USB 接收器、等待短時間；或用滑鼠點「緊急恢復／暫停」。
+- 若主視窗無反應，執行 Emergency-Recover.cmd 發出解除屏蔽訊號。
+  背景工作會定期檢查此訊號，停止過濾；若核心驅動本身故障，
+  此保護不能保證恢復。使用滑鼠重啟 Windows。
+- 若需移除驅動：先由系統匣「恢復並離開」，
+  再雙擊 DriverRemove.cmd 執行官方 /uninstall，完成後重新開機。
+  這會影響其他使用 Interception 的程式，需確認沒有其他相依工具。
+- 再移除 KeySwitch：開始功能表「移除 KeySwitch」。第三方驅動不會
+  因 KeySwitch 解除安裝而自動消失，必須先執行 DriverRemove.cmd。
+- 如果某些遊戲報告 Forbidden driver，請移除 Interception 並重開機，
+  不要試圖繞過遊戲安全機制。
+
+【驅動來源】
+官方發行頁：
+https://github.com/oblitum/Interception/releases/tag/v1.0.1
+公開上游發行包及函式庫 SHA-256 參考：
+https://github.com/leowzz/axonkey/blob/main/vendor/interception/SOURCE.md
+已知反覆插拔限制：
+https://github.com/evilC/AutoHotInterception#known-issues
+本安裝包未內嵌或重新散布第三方驅動。

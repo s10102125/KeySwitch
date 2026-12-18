@@ -1,0 +1,13 @@
+# Local settings, runtime files, and compiled outputs
+settings.json
+activity.log
+paused.flag
+restore.json
+*.tmp
+*.bak
+*.exe
+*.dll
+*.sys
+bin/
+obj/
+.vs/

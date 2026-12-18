@@ -1,0 +1,17 @@
+name: Windows syntax and compile check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell and compile Windows components
+        shell: powershell
+        run: ./tests/Validate-Windows.ps1
