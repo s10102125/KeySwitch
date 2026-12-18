@@ -1,4 +1,4 @@
-﻿KeySwitch 2.4.1 Beta｜HP Victus 15 內建鍵盤輸入屏蔽
+﻿KeySwitch 2.5.0 Beta｜HP Victus 15 內建鍵盤輸入屏蔽
 
 【本版是試驗版，先閱讀】
 上一版 PnPUtil 錯誤 0xE0000231 代表內建 PS/2 鍵盤不能以一般方式停用。
@@ -8,12 +8,12 @@
 頻繁拔插鍵盤/滑鼠或休眠喚醒，舊驅動可能讓裝置在重開機前無法使用。
 有遊戲反作弊軟體會拒絕該驅動。若出問題，請移除驅動並重開機，
 不要為相容性解除 Windows 其他安全設定或繞過遊戲反作弊。
-本版僅為限制風險的測試，未在 Windows 實機編譯或運行。
+本版為限制風險的測試版；尚未完成實機相容性驗證。
 請先保留可用的滑鼠、觸控板、外接鍵盤並儲存重要工作。
 
-【從 2.3、2.3.1 或 2.4 更新至 2.4.1】
+【從舊版更新至 2.5.0】
 從系統匣選「恢復並離開」，解壓縮新版後執行 Install.cmd。
-2.4.1 修正裝置路徑比對語法錯誤，改用字面前綴檢查。
+2.5.0 新增 Win + 自訂截圖鍵直接儲存 PNG；保留原設定及 HP 裝置路徑修正。
 已有 Interception 驅動不必重複安裝；請勿同時開啟其他鍵盤過濾程式。
 本版參考 LaptopKeyboardAutoToggle 的 USB 裝置通知及按鍵訊號過濾方式，
 但保留只針對唯一 HPQ8001 內建鍵盤的限制，不攔截所有鍵盤。
@@ -37,7 +37,10 @@ https://learn.microsoft.com/windows-hardware/drivers/install/guid-devinterface-k
 主視窗「截圖設定」：選擇原本想用的快捷鍵，點「套用設定」。
 此後按一下該鍵即擷取目前所有螢幕到 Windows 剪貼簿。
 不開啟剪取工具、不選取範圍、不另存檔案，直接 Ctrl + V 貼上。
-若要截圖自動儲存成檔案，也可使用 Windows 自帶的 Win + Print Screen。
+按住 Win 再按同一個截圖鍵（例如 Win + Insert），即可直接儲存 PNG。
+儲存位置依 Windows 螢幕擷取畫面資料夾設定（通常為圖片／Screenshots）。
+若 Win 組合被系統或其他程式占用，會顯示提示，單鍵截圖仍可使用。
+截圖設定頁有測試複製與測試儲存按鈕；Win 組合正常時不會跳出視窗。
 部分受保護的影片或安全桌面可能無法擷取，屬 Windows 限制。
 更新保留既有快捷鍵設定；若之前沒有設定，請先選取按鍵。
 可單獨使用截圖功能，不必啟用內建鍵盤屏蔽或安裝驅動。
@@ -45,7 +48,7 @@ https://learn.microsoft.com/windows-hardware/drivers/install/guid-devinterface-k
 【首次安裝流程】
 1. 舊 KeySwitch 系統匣選「恢復並離開」，完整解壓縮本資料夾。
 2. 執行 Install.cmd，接受 UAC，讓 Windows 自己編譯及安裝桌面工具。
-3. 安裝完成會顯示 KeySwitch 2.4.1。先從系統匣「恢復並離開」。
+3. 安裝完成會顯示 KeySwitch 2.5.0。先從系統匣「恢復並離開」。
 4. 執行 DriverSetup.cmd。只有同意風險後才下載官方第三方發行包。
    若無法下載，請自行從下方官方發行頁下載 Interception.zip，
    由安裝工具選取該 ZIP。下載及原始 DLL/安裝器皆會核對已公開

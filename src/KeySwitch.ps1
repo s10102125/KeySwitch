@@ -253,7 +253,7 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='KeySwitch 2.4.1 Beta | 鍵盤自動切換'
+$f.Text='KeySwitch 2.5.0 Beta | 鍵盤自動切換'
 $f.ClientSize=New-Object Drawing.Size(760,510)
 $f.MinimumSize=New-Object Drawing.Size(776,549)
 $f.StartPosition='CenterScreen'
@@ -427,6 +427,8 @@ try{
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 namespace KeySwitch21 {
@@ -472,26 +474,73 @@ namespace KeySwitch21 {
     }
   }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
-    const int WM_HOTKEY=0x0312, ID=0x4B53;
-    const uint MOD_NOREPEAT=0x4000;
+    const int WM_HOTKEY=0x0312, ID=0x4B53, SAVE_ID=0x4B54;
+    const uint MOD_NOREPEAT=0x4000, MOD_WIN=0x0008;
     [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr hWnd,int id,uint modifiers,uint vk);
     [DllImport("user32.dll",SetLastError=true)] static extern bool UnregisterHotKey(IntPtr hWnd,int id);
     [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref Guid folder,uint flags,IntPtr token,out IntPtr path);
     public uint ActiveKey { get; private set; }
+    public bool SaveActive { get; private set; }
     public int LastError { get; private set; }
+    public int LastSaveError { get; private set; }
     public static string LastCaptureError { get; private set; }
+    public static string LastSavedPath { get; private set; }
     public HotkeyWindow() { CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); }
     public bool Activate(uint vk) {
-      if(vk==ActiveKey) return true;
-      Stop();
-      if(vk==0) return true;
-      if(!RegisterHotKey(Handle,ID,MOD_NOREPEAT,vk)) { LastError=Marshal.GetLastWin32Error();return false; }
-      ActiveKey=vk;LastError=0;return true;
+      if(vk!=ActiveKey) {
+        Stop();
+        if(vk==0) return true;
+        if(!RegisterHotKey(Handle,ID,MOD_NOREPEAT,vk)) { LastError=Marshal.GetLastWin32Error();return false; }
+        ActiveKey=vk;LastError=0;
+      }
+      if(vk!=0 && !SaveActive) {
+        SaveActive=RegisterHotKey(Handle,SAVE_ID,MOD_NOREPEAT|MOD_WIN,vk);
+        LastSaveError=SaveActive?0:Marshal.GetLastWin32Error();
+      }
+      // Keep the original clipboard shortcut even if the Win combination is reserved.
+      return true;
     }
-    public void Stop() { if(ActiveKey!=0) { UnregisterHotKey(Handle,ID);ActiveKey=0; } }
-    public static bool Capture() {
+    public void Stop() {
+      if(SaveActive) UnregisterHotKey(Handle,SAVE_ID);
+      if(ActiveKey!=0) UnregisterHotKey(Handle,ID);
+      SaveActive=false;ActiveKey=0;LastSaveError=0;
+    }
+    static string ScreenshotsFolder() {
+      Guid folder=new Guid("B7BEDE81-DF94-4682-A7D8-57A52620B86F");
+      IntPtr path=IntPtr.Zero;
+      try {
+        int result=SHGetKnownFolderPath(ref folder,0x8000,IntPtr.Zero,out path);
+        if(result==0 && path!=IntPtr.Zero) {
+          string value=Marshal.PtrToStringUni(path);
+          if(!String.IsNullOrEmpty(value))return value;
+        }
+      } finally { if(path!=IntPtr.Zero)Marshal.FreeCoTaskMem(path); }
+      string pictures=Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+      if(String.IsNullOrEmpty(pictures))throw new IOException("找不到 Windows 圖片資料夾。");
+      return Path.Combine(pictures,"Screenshots");
+    }
+    // CreateNew prevents overwriting existing screenshots, including simultaneous captures.
+    public static string SavePng(Bitmap image,string folder) {
+      Directory.CreateDirectory(folder);
+      string prefix="Screenshot_"+DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff",CultureInfo.InvariantCulture);
+      for(int i=0;i<100;i++) {
+        string path=Path.Combine(folder,prefix+(i==0?"":"_"+i.ToString(CultureInfo.InvariantCulture))+".png");
+        FileStream stream;
+        try { stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None); }
+        catch(IOException) { if(File.Exists(path))continue;throw; }
+        try { using(stream)image.Save(stream,ImageFormat.Png); }
+        catch { try { File.Delete(path); } catch {} throw; }
+        return path;
+      }
+      throw new IOException("無法建立唯一的截圖檔名。");
+    }
+    public static bool Capture() { return CaptureCore(false); }
+    public static bool SaveCapture() { return CaptureCore(true); }
+    static bool CaptureCore(bool save) {
       LastCaptureError="";
+      if(save)LastSavedPath=null;
       Bitmap image=null;
       IntPtr previous=IntPtr.Zero;
       try {
@@ -510,9 +559,9 @@ namespace KeySwitch21 {
         } finally {
           if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);
         }
-        // WinForms runs on the interactive STA thread. The clipboard owns a persistent copy.
-        // No pop-up, file, network transfer, or unattended capture.
-        Clipboard.SetImage(image);
+        // Only a user-triggered action captures the screen. No network transfer.
+        if(save) LastSavedPath=SavePng(image,ScreenshotsFolder());
+        else Clipboard.SetImage(image);
         return true;
       } catch(Exception e) {
         LastCaptureError=e.Message;
@@ -522,9 +571,13 @@ namespace KeySwitch21 {
       }
     }
     protected override void WndProc(ref Message m) {
-      if(m.Msg==WM_HOTKEY && m.WParam.ToInt32()==ID && ActiveKey!=0) {
-        if(!Capture()) MessageBox.Show("無法擷取完整螢幕："+LastCaptureError,"KeySwitch");
-        return;
+      if(m.Msg==WM_HOTKEY && ActiveKey!=0 && ((m.LParam.ToInt64()>>16)&0xFFFF)==ActiveKey) {
+        int id=m.WParam.ToInt32();
+        if(id==ID || (id==SAVE_ID && SaveActive)) {
+          bool ok=id==SAVE_ID?SaveCapture():Capture();
+          if(!ok) MessageBox.Show("截圖失敗："+LastCaptureError,"KeySwitch");
+          return;
+        }
       }
       base.WndProc(ref m);
     }
@@ -541,7 +594,7 @@ try{
 }catch{Log "Device notification window unavailable: $_"}
 $shotForm=New-Object Windows.Forms.Form
 $shotForm.Text='截圖快捷鍵'
-$shotForm.ClientSize=New-Object Drawing.Size(530,268)
+$shotForm.ClientSize=New-Object Drawing.Size(530,286)
 $shotForm.FormBorderStyle='FixedDialog'
 $shotForm.MaximizeBox=$false;$shotForm.MinimizeBox=$false
 $shotForm.StartPosition='CenterScreen'
@@ -554,17 +607,18 @@ function ShotButton($text,$x,$y,$w,$h){
   $ctl=New-Object Windows.Forms.Button
   $ctl.Text=$text;$ctl.Location=New-Object Drawing.Point($x,$y);$ctl.Size=New-Object Drawing.Size($w,$h);$shotForm.Controls.Add($ctl);return $ctl
 }
-$null=ShotLabel '按一下選定的按鍵，即可擷取完整螢幕到剪貼簿。直接 Ctrl + V 貼上，不需要框選。' 20 18 490 44
+$null=ShotLabel "單按選定的按鍵：全螢幕截圖到剪貼簿（Ctrl + V）。`nWin + 同一按鍵：全螢幕 PNG 儲存至圖片／螢幕擷取畫面。" 20 18 490 44
 $shotSelect=New-Object Windows.Forms.ComboBox
 $shotSelect.DropDownStyle='DropDownList';$shotSelect.Location=New-Object Drawing.Point(20,67);$shotSelect.Size=New-Object Drawing.Size(490,30)
 foreach($name in $script:shotChoices.Keys){[void]$shotSelect.Items.Add($name)}
 $shotForm.Controls.Add($shotSelect)
 $shotOnly=New-Object Windows.Forms.CheckBox
 $shotOnly.Text='只在指定 USB 接收器連接時啟用';$shotOnly.Location=New-Object Drawing.Point(20,105);$shotOnly.Size=New-Object Drawing.Size(490,30);$shotForm.Controls.Add($shotOnly)
-$shotStatus=ShotLabel '尚未啟用' 20 141 490 48
-$shotApply=ShotButton '套用設定' 20 207 150 36
-$shotTest=ShotButton '測試截圖' 182 207 150 36
-$shotClose=ShotButton '關閉視窗' 344 207 150 36
+$shotStatus=ShotLabel '尚未啟用' 20 141 490 74
+$shotApply=ShotButton '套用設定' 20 225 115 36
+$shotTest=ShotButton '測試複製' 145 225 115 36
+$shotSave=ShotButton '測試儲存' 270 225 115 36
+$shotClose=ShotButton '關閉視窗' 395 225 115 36
 if($dark){
   foreach($c in $shotForm.Controls){
     $c.ForeColor=[Drawing.Color]::FromArgb(232,234,236)
@@ -607,7 +661,8 @@ function Update-Shot([switch]$Force){
       $shotStatus.Text="快捷鍵被其他程式占用或無法註冊（$($script:shotHelper.LastError)）。請換一個按鍵。"
     }elseif($waiting){$shotStatus.Text='接收器未連接，原按鍵功能已恢復。'}
     elseif($key -eq 0){$shotStatus.Text='截圖快捷鍵已關閉，原按鍵功能已恢復。'}
-    else{$shotStatus.Text="已啟用：$(Shot-Name $key)・全螢幕截圖（Ctrl + V 貼上）。關閉後恢復原功能。"}
+    elseif($script:shotHelper.SaveActive){$shotStatus.Text="已啟用：$(Shot-Name $key) → 剪貼簿；Win + $(Shot-Name $key) → 圖片／螢幕擷取畫面。"}
+    else{$shotStatus.Text="$(Shot-Name $key) 複製截圖已啟用；Win + $(Shot-Name $key) 無法註冊（$($script:shotHelper.LastSaveError)）。請換按鍵或關閉衝突的程式。"}
   }catch{
     $script:shotHelper.Stop();$script:shotWanted=-1
     $shotStatus.Text='無法確認接收器狀態，已暫停截圖快捷鍵。'
@@ -638,6 +693,10 @@ $shotApply.Add_Click({
 $shotTest.Add_Click({
   if(!$script:shotHelper){$shotStatus.Text='截圖元件不可用。';return}
   if([KeySwitch21.HotkeyWindow]::Capture()){$shotStatus.Text='完整螢幕已複製到剪貼簿，請按 Ctrl + V 貼上。'}else{$shotStatus.Text="截圖失敗：$([KeySwitch21.HotkeyWindow]::LastCaptureError)"}
+})
+$shotSave.Add_Click({
+  if(!$script:shotHelper){$shotStatus.Text='截圖元件不可用。';return}
+  if([KeySwitch21.HotkeyWindow]::SaveCapture()){$shotStatus.Text="已儲存：$([KeySwitch21.HotkeyWindow]::LastSavedPath)"}else{$shotStatus.Text="截圖失敗：$([KeySwitch21.HotkeyWindow]::LastCaptureError)"}
 })
 $shotClose.Add_Click({$shotForm.DialogResult=[Windows.Forms.DialogResult]::Cancel})
 $bShot.Add_Click({Open-Shot})

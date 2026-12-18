@@ -7,9 +7,9 @@ if(!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principa
   exit
 }
 Add-Type -AssemblyName System.Windows.Forms
-function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'KeySwitch 2.4.1','OK',$kind) | Out-Null}
+function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'KeySwitch 2.5.0','OK',$kind) | Out-Null}
 try{
-  if([Windows.Forms.MessageBox]::Show('安裝／更新 KeySwitch 2.4.1？此版本會使用 Windows 自帶的 .NET 編譯器建立正常的 Windows 桌面執行檔。','KeySwitch 2.4.1','YesNo','Question') -ne 'Yes'){exit}
+  if([Windows.Forms.MessageBox]::Show('安裝／更新 KeySwitch 2.5.0？此版本會使用 Windows 自帶的 .NET 編譯器建立正常的 Windows 桌面執行檔。','KeySwitch 2.5.0','YesNo','Question') -ne 'Yes'){exit}
   try{
     $running=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1')
     $running.Dispose()
@@ -41,7 +41,7 @@ try{
   if($compiled){
     # Check the compiled file is a managed .NET assembly before installing it.
     $name=[Reflection.AssemblyName]::GetAssemblyName($stage)
-    if($name.Version.ToString() -ne '2.4.1.0'){throw '編譯後版本檢查失敗。'}
+    if($name.Version.ToString() -ne '2.5.0.0'){throw '編譯後版本檢查失敗。'}
     Move-Item -LiteralPath $stage -Destination (Join-Path $dir 'KeySwitch.exe') -Force
   }else{
     if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}

@@ -33,6 +33,24 @@ $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll'
 
+# Verify the PNG writer using a synthetic bitmap: no real screen capture, hotkeys or driver.
+$folder = Join-Path ([IO.Path]::GetTempPath()) ('KeySwitch-ci-png-' + [Guid]::NewGuid().ToString('N'))
+$bitmap = New-Object System.Drawing.Bitmap(8,6)
+try {
+    $bitmap.SetPixel(0,0,[System.Drawing.Color]::Red)
+    $first = [KeySwitch21.HotkeyWindow]::SavePng($bitmap,$folder)
+    $second = [KeySwitch21.HotkeyWindow]::SavePng($bitmap,$folder)
+    if ($first -eq $second -or !(Test-Path -LiteralPath $first) -or !(Test-Path -LiteralPath $second)) { throw 'Screenshot files missing or overwritten' }
+    $check = [System.Drawing.Image]::FromFile($first)
+    try {
+        if ($check.Width -ne 8 -or $check.Height -ne 6 -or $check.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid) { throw 'Invalid PNG output' }
+    } finally { $check.Dispose() }
+    Write-Host 'PNG save test passed.'
+} finally {
+    $bitmap.Dispose()
+    Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 $compiler = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Windows .NET Framework compiler not found' }
 $target = Join-Path ([IO.Path]::GetTempPath()) ('KeySwitch-ci-' + [Guid]::NewGuid().ToString('N') + '.exe')
