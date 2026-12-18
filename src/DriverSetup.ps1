@@ -26,7 +26,7 @@ $destDll=Join-Path $dir 'interception.dll'
 $temp=$null
 try{
   # Never change memory integrity, Secure Boot, test signing, or antivirus.
-  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 KeyRelay 3.1.0。'}
+  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 KeyRelay 3.5.0。'}
   if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '不安全的安裝目錄。'}
   try{$m=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1');$m.Dispose();throw '請先用系統匣「恢復並離開」退出 KeySwitch。'}catch [Threading.WaitHandleCannotBeOpenedException]{}
   foreach($file in @($destInstaller,$destDll)){

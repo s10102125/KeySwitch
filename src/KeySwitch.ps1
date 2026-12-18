@@ -54,7 +54,7 @@ function Log([string]$v){
 }
 function Save-Json($path,$obj){
   $tmp="$path.$PID.tmp"
-  $obj | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $tmp -Encoding UTF8
+  $obj | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $tmp -Encoding UTF8
   if(Test-Path -LiteralPath $path){$bak="$path.$PID.bak";[IO.File]::Replace($tmp,$path,$bak);Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue}else{[IO.File]::Move($tmp,$path)}
 }
 function Read-Json($path){if(Test-Path -LiteralPath $path){Get-Content -LiteralPath $path -Raw | ConvertFrom-Json}}
@@ -201,7 +201,7 @@ if($Install){
 if(!(Test-Path -LiteralPath $dir)){Write-Host '請先安裝 KeySwitch。';exit 1}
 if($Recover -or $BootRecover){
   try{
-    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽與功能列反轉復原要求。請等候數秒；若未恢復，退出 KeyRelay 或重新開機。'}
+    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽、功能列反轉及進階快捷鍵復原要求。請等候數秒；若未恢復，退出 KeyRelay 或重新開機。'}
     elseif(Test-Path -LiteralPath $journal){Stop-Auto}
   }catch{Log "Recovery failed: $_"; if($Recover){Notice "恢復未確認：$_" 'Error'};exit 1}
   exit
@@ -266,6 +266,9 @@ if(!$script:cfg.PSObject.Properties['ShortcutRules']){
 if(!$script:cfg.PSObject.Properties['FunctionRows']){$script:cfg | Add-Member -NotePropertyName FunctionRows -NotePropertyValue @()}
 if(!$script:cfg.PSObject.Properties['FunctionRowsEnabled']){$script:cfg | Add-Member -NotePropertyName FunctionRowsEnabled -NotePropertyValue $false}
 if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Member -NotePropertyName ShortcutsEnabled -NotePropertyValue $true}
+foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true}).GetEnumerator()){
+  if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
+}
 $script:armed=$false
 $script:baseline=$null
 $script:filter=$null
@@ -274,14 +277,15 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='KeyRelay 3.1.0 Beta | 鍵盤管理'
-$f.ClientSize=New-Object Drawing.Size(780,530)
+$f.Text='KeyRelay 3.5.0 Beta | 鍵盤管理'
+$f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
 $f.Font=New-Object Drawing.Font('Microsoft JhengHei UI',10)
 $f.AutoScaleMode=[Windows.Forms.AutoScaleMode]::Dpi
 $dark=$false
 try{$dark=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0}catch{}
+if($script:cfg.Theme -eq 'Dark'){$dark=$true}elseif($script:cfg.Theme -eq 'Light'){$dark=$false}
 $baseColor=if($dark){[Drawing.Color]::FromArgb(24,24,25)}else{[Drawing.Color]::FromArgb(249,248,246)}
 $ink=if($dark){[Drawing.Color]::FromArgb(241,240,238)}else{[Drawing.Color]::FromArgb(27,27,29)}
 $muted=if($dark){[Drawing.Color]::FromArgb(174,174,175)}else{[Drawing.Color]::FromArgb(104,104,107)}
@@ -316,7 +320,7 @@ $title=Label 'KeyRelay' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.1.0 Beta' 627 26 125 26
+$ver=Label '3.5.0 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -348,7 +352,8 @@ $bFn=Button '功能列設定' 488 447 128 42
 $bHide=Button '縮小至系統匣' 626 447 130 42
 Style-Button $bArm $true
 $bStop.ForeColor=if($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
-$footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證' 24 500 732 24
+$bStudio=Button '鍵盤工作室 / Keyboard Studio' 24 500 732 36
+$footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證' 24 550 732 24
 $footer.ForeColor=$muted
 
 $tip=New-Object Windows.Forms.NotifyIcon
@@ -356,6 +361,7 @@ if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $mOpen=$menu.Items.Add('開啟設定')
 $mShot=$menu.Items.Add('快捷鍵管理')
+$mStudio=$menu.Items.Add('Keyboard Studio')
 $mFn=$menu.Items.Add('功能列設定')
 $mFnOff=$menu.Items.Add('暫停功能列反轉')
 $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
@@ -436,7 +442,7 @@ $scanTimer.Add_Tick({
 })
 $scanTimer.Start()
 
-function Save-Config{Save-Json $config $script:cfg}
+function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile};Save-Json $config $script:cfg}
 
 # Screenshot module: capture only on an explicitly registered hotkey or test click.
 # Full desktop is copied or saved locally only in response to the configured shortcut.
@@ -453,8 +459,12 @@ $script:shotConnected=$false
 $script:shotBluetoothContainer=[Guid]::Empty
 $script:shortcutEditing=$false
 $script:shortcutActions=[ordered]@{'全螢幕截圖（剪貼簿）'='Clipboard';'全螢幕截圖（儲存 PNG）'='Save';'開啟螢幕剪取'='Snip';'音量增加'='VolumeUp';'音量減少'='VolumeDown';'靜音／取消靜音'='Mute';'播放／暫停'='PlayPause';'上一首'='Previous';'下一首'='Next';'計算機'='Calculator';'檔案總管'='Explorer';'Windows 設定'='Settings';'鎖定電腦'='Lock';'亮度增加（內建螢幕）'='BrightnessUp';'亮度降低（內建螢幕）'='BrightnessDown'}
+if($script:cfg.Language -eq 'en-US'){
+  $script:shortcutActions=[ordered]@{'Full screen → clipboard'='Clipboard';'Full screen → PNG file'='Save';'Snipping Tool'='Snip';'Volume up'='VolumeUp';'Volume down'='VolumeDown';'Mute'='Mute';'Play / pause'='PlayPause';'Previous track'='Previous';'Next track'='Next';'Calculator'='Calculator';'File Explorer'='Explorer';'Windows Settings'='Settings';'Lock screen'='Lock';'Brightness up (internal)'='BrightnessUp';'Brightness down (internal)'='BrightnessDown'}
+}
+
 try{
-  Add-Type -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll' -TypeDefinition @'
+  Add-Type -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.Core.dll' -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -657,6 +667,71 @@ namespace KeySwitch21 {
       if(thread.Join(500))ready.Dispose();
     }
   }
+  public sealed class AdvancedRule {
+    public uint Key {get;set;}
+    public uint Modifiers {get;set;}
+    public string Gesture {get;set;}
+    public string Action {get;set;}
+    public string Payload {get;set;}
+    public string Scope {get;set;}
+  }
+  public sealed class GestureState {
+    public const int DoubleMs=420, HoldMs=650;
+    long first=-1;
+    bool waiting, fired;
+    // Deterministic timing independent of hooks; milliseconds must be monotonic.
+    public bool Press(string kind,long now) {
+      if(kind=="Press")return true;
+      if(kind=="Double") {
+        if(first>=0&&now-first<=DoubleMs){first=-1;return true;}
+        first=now;return false;
+      }
+      if(kind=="Hold"){first=now;waiting=true;fired=false;}
+      return false;
+    }
+    public bool Tick(string kind,long now,bool held) {
+      if(kind=="Double"&&first>=0&&now-first>DoubleMs)first=-1;
+      if(kind!="Hold"||!waiting)return false;
+      if(!held){waiting=false;first=-1;return false;}
+      if(!fired&&now-first>=HoldMs){fired=true;waiting=false;return true;}
+      return false;
+    }
+  }
+  public sealed class ReleaseCheckResult {
+    public string Version {get;set;}
+    public string Error {get;set;}
+  }
+  public static class ReleaseCheck {
+    public static string ParseLatest(string json) {
+      if(String.IsNullOrEmpty(json)||json.Length>1048576)throw new InvalidDataException("Invalid release data.");
+      var parser=new System.Web.Script.Serialization.JavaScriptSerializer();parser.MaxJsonLength=1048576;
+      object[] items=parser.DeserializeObject(json) as object[];
+      if(items==null)throw new InvalidDataException("Invalid release list.");
+      Version best=null;string tag=null;
+      foreach(object item in items) {
+        var row=item as Dictionary<string,object>;object value,draft;
+        if(row==null||!row.TryGetValue("draft",out draft)||!(draft is bool)||(bool)draft||!row.TryGetValue("tag_name",out value))continue;
+        string candidate=value as string;
+        if(candidate==null||!System.Text.RegularExpressions.Regex.IsMatch(candidate,@"^v\d+\.\d+\.\d+(-beta)?$"))continue;
+        Version version;
+        if(Version.TryParse(candidate.Substring(1).Replace("-beta",""),out version)&&(best==null||version>best)){best=version;tag=candidate;}
+      }
+      return tag;
+    }
+    public static System.Threading.Tasks.Task<ReleaseCheckResult> Start() {
+      return System.Threading.Tasks.Task.Factory.StartNew(delegate {
+        try{
+          var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/s10102125/KeySwitch/releases?per_page=10");
+          request.UserAgent="KeyRelay-UpdateCheck";request.Accept="application/vnd.github+json";request.Timeout=8000;request.ReadWriteTimeout=8000;request.AllowAutoRedirect=false;
+          using(var response=request.GetResponse())using(var stream=response.GetResponseStream())using(var reader=new StreamReader(stream)){
+            char[] buffer=new char[4096];var output=new System.Text.StringBuilder();int n;
+            while((n=reader.Read(buffer,0,buffer.Length))>0){output.Append(buffer,0,n);if(output.Length>1048576)throw new IOException("Response too large.");}
+            return new ReleaseCheckResult{Version=ParseLatest(output.ToString())};
+          }
+        }catch(Exception e){return new ReleaseCheckResult{Error=e.GetType().Name};}
+      });
+    }
+  }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
     const int WM_HOTKEY=0x0312;
     const uint MOD_NOREPEAT=0x4000;
@@ -682,7 +757,7 @@ namespace KeySwitch21 {
     [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] inputs,int size);
     FunctionRowHook fnHook, probeHook;
     [DllImport("user32.dll")] static extern int GetMessageTime();
-    public void FunctionHeartbeat(){if(fnHook!=null)fnHook.Beat();}
+    public void FunctionHeartbeat(){if(fnHook!=null)fnHook.Beat();advancedHeartbeat=Stopwatch.GetTimestamp();}
     CaptureBox probePlain, probeReturn;
     int probeGeneration;
     public bool StartFunctionProbe(CaptureBox plain,CaptureBox other){
@@ -741,9 +816,162 @@ namespace KeySwitch21 {
       if(sent==1)SendInput(1,new[]{up},Marshal.SizeOf(typeof(Input)));
       if(sent!=2)throw new InvalidOperationException("無法送出原 F 鍵；請暫停功能列反轉。");
     }
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+    [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int kind,out int elevation,int size,out int returned);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    sealed class ActiveGesture {
+      public AdvancedRule Rule;
+      public GestureState State=new GestureState();
+      public IntPtr Target;
+    }
+    readonly Dictionary<int,ActiveGesture> advancedActive=new Dictionary<int,ActiveGesture>();
+    AdvancedRule[] advancedRules=new AdvancedRule[0];
+    readonly System.Windows.Forms.Timer gestureTimer;
+    string activeScope="";
+    IntPtr currentScopeWindow;
+    string advancedSignature="";
+    long advancedHeartbeat=Stopwatch.GetTimestamp();
+    public string AdvancedReport{get;private set;}
+    public int AdvancedCount{get{return advancedActive.Count;}}
+    const int AdvancedBase=0x5200;
+    static long ClockMs(){return (long)(Stopwatch.GetTimestamp()*1000.0/Stopwatch.Frequency);}
+    static bool ValidScope(string scope){
+      return String.IsNullOrEmpty(scope)||System.Text.RegularExpressions.Regex.IsMatch(scope,@"^[A-Za-z0-9_. -]{1,80}\.exe$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+    public static bool ValidLaunchPath(string payload){
+      if(String.IsNullOrEmpty(payload)||payload.Length>260||!System.Text.RegularExpressions.Regex.IsMatch(payload,@"^[A-Za-z]:\\[^\r\n]+\.exe$",System.Text.RegularExpressions.RegexOptions.IgnoreCase)||payload.IndexOfAny(new[]{'"','|','<','>','*','?'})>=0||payload.Substring(2).Contains(":"))return false;
+      try{return String.Equals(Path.GetFullPath(payload),payload,StringComparison.OrdinalIgnoreCase)&&!payload.StartsWith(@"\\");}catch{return false;}
+    }
+    public static string ValidateAdvanced(AdvancedRule[] rows,ShortcutRule[] shortcuts,FunctionRowRule[] fn){
+      if(rows==null||rows.Length>24)return "最多 24 組進階快捷鍵 / maximum 24 advanced rules.";
+      for(int i=0;i<rows.Length;i++){
+        var r=rows[i];
+        if(r==null||!AllowedKey(r.Key,r.Modifiers)||Array.IndexOf(new[]{"Press","Double","Hold"},r.Gesture)<0||!ValidScope(r.Scope))return "Invalid advanced key, trigger or app scope.";
+        string payload=r.Payload??"";
+        if(r.Action=="Text"){if(payload.Length<1||payload.Length>500||payload.IndexOf('\0')>=0)return "Text must be 1–500 characters.";}
+        else if(r.Action=="Launch"){if(!ValidLaunchPath(payload))return "Choose a local .exe path (no arguments).";}
+        else if(r.Action=="Macro"){
+          var steps=payload.Split(';');
+          if(steps.Length<1||steps.Length>5)return "Macro must contain 1–5 built-in actions.";
+          foreach(string step in steps)if(!AllowedAction(step)||step=="Lock"||step=="Snip"||step=="Settings")return "Macro contains an unsupported action.";
+        }else if(!AllowedAction(r.Action)||payload.Length!=0)return "Invalid action or unexpected payload.";
+        if(shortcuts!=null)foreach(var x in shortcuts)if(x!=null&&x.Key==r.Key&&x.Modifiers==r.Modifiers)return "Advanced rule conflicts with ordinary shortcut: "+Describe(r.Key,r.Modifiers);
+        if(fn!=null&&r.Modifiers==0)foreach(var x in fn)if(x!=null&&(x.Key==r.Key||x.ReturnKey==r.Key))return "Advanced rule conflicts with Fn mapping: "+Describe(r.Key,0);
+        for(int j=0;j<i;j++){var x=rows[j];if(x.Key==r.Key&&x.Modifiers==r.Modifiers&&(String.IsNullOrEmpty(x.Scope)||String.IsNullOrEmpty(r.Scope)||String.Equals(x.Scope,r.Scope,StringComparison.OrdinalIgnoreCase)))return "Overlapping advanced shortcuts: "+Describe(r.Key,r.Modifiers);}
+      }
+      return null;
+    }
+    public static bool ScopeMatches(string scope,string foreground){return String.IsNullOrEmpty(scope)||String.Equals(scope,foreground,StringComparison.OrdinalIgnoreCase);}
+    static string ForegroundExe(IntPtr hwnd){
+      try{uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid==0)return "";using(Process p=Process.GetProcessById((int)pid))return p.ProcessName+".exe";}catch{return "";}
+    }
+    void ClearAdvancedRegistration(){
+      foreach(int id in advancedActive.Keys)UnregisterHotKey(Handle,id);
+      advancedActive.Clear();pendingAction=null;advancedSignature="";
+    }
+    void StopAdvanced(){
+      ClearAdvancedRegistration();advancedRules=new AdvancedRule[0];AdvancedReport="";currentScopeWindow=IntPtr.Zero;activeScope="";
+      if(gestureTimer!=null)gestureTimer.Stop();
+    }
+    public bool ActivateAdvanced(AdvancedRule[] rows,ShortcutRule[] shortcuts,FunctionRowRule[] fn){
+      StopAdvanced();
+      string issue=ValidateAdvanced(rows,shortcuts,fn);
+      if(issue!=null){AdvancedReport=issue;LastReport+="; "+issue;return false;}
+      advancedRules=rows;
+      if(rows.Length==0)return true;
+      advancedHeartbeat=Stopwatch.GetTimestamp();
+      RefreshAdvanced();gestureTimer.Start();LastReport+="; "+AdvancedReport;return true;
+    }
+    void RefreshAdvanced(){
+      if(advancedRules.Length==0)return;
+      IntPtr fore=GetForegroundWindow();
+      if(fore!=currentScopeWindow){currentScopeWindow=fore;activeScope=ForegroundExe(fore);}
+      List<int> picked=new List<int>();
+      if(fore!=IntPtr.Zero)for(int i=0;i<advancedRules.Length;i++)if(ScopeMatches(advancedRules[i].Scope,activeScope))picked.Add(i);
+      string signature=String.Join(",",picked.ConvertAll(i=>i.ToString(CultureInfo.InvariantCulture)).ToArray());
+      if(signature==advancedSignature)return;
+      ClearAdvancedRegistration();advancedSignature=signature;
+      int failures=0;
+      foreach(int i in picked){
+        var r=advancedRules[i];int id=AdvancedBase+i;
+        if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))advancedActive.Add(id,new ActiveGesture{Rule=r});else failures++;
+      }
+      AdvancedReport=String.Format("Advanced: {0} active, {1} unavailable",advancedActive.Count,failures);
+    }
+    static bool Held(uint key,uint mods){
+      if(GetAsyncKeyState((int)key)>=0)return false;
+      if((mods&1)!=0&&GetAsyncKeyState(18)>=0)return false;
+      if((mods&2)!=0&&GetAsyncKeyState(17)>=0)return false;
+      if((mods&4)!=0&&GetAsyncKeyState(16)>=0)return false;
+      if((mods&8)!=0&&GetAsyncKeyState(91)>=0&&GetAsyncKeyState(92)>=0)return false;
+      return true;
+    }
+    AdvancedRule pendingAction;
+    IntPtr pendingTarget;
+    long pendingAt;
+    bool FreshAdvanced(){return Stopwatch.GetTimestamp()-advancedHeartbeat<Stopwatch.Frequency*3/2;}
+    void QueueAdvanced(AdvancedRule rule,IntPtr hwnd){
+      if(pendingAction!=null)return;
+      pendingAction=rule;pendingTarget=hwnd;pendingAt=ClockMs();
+    }
+    void GestureTick(){
+      if(!FreshAdvanced()){ClearAdvancedRegistration();return;}
+      RefreshAdvanced();
+      IntPtr fore=GetForegroundWindow();long now=ClockMs();
+      foreach(var state in advancedActive.Values){
+        if(state.Target!=fore){state.State=new GestureState();state.Target=IntPtr.Zero;continue;}
+        if(state.State.Tick(state.Rule.Gesture,now,Held(state.Rule.Key,state.Rule.Modifiers)))QueueAdvanced(state.Rule,fore);
+      }
+      if(pendingAction!=null){
+        if(pendingTarget!=fore||now-pendingAt>2000){pendingAction=null;return;}
+        if(FunctionRowHook.ModifiersDown())return;
+        var rule=pendingAction;pendingAction=null;
+        try{RunAdvanced(rule);}catch(Exception e){AdvancedReport=e.Message;MessageBox.Show(e.Message,"KeyRelay");}
+      }
+    }
+    static void SendText(string value){
+      var list=new List<Input>();
+      foreach(char c in value){
+        Input down=new Input();down.Type=1;down.Data.Keyboard.Scan=c;down.Data.Keyboard.Flags=4;
+        Input up=down;up.Data.Keyboard.Flags=6;list.Add(down);list.Add(up);
+      }
+      var inputs=list.ToArray();
+      if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))!=inputs.Length)throw new InvalidOperationException("Text input was blocked by Windows.");
+    }
+    static void LaunchAsDesktopUser(string path){
+      if(!ValidLaunchPath(path)||!File.Exists(path))throw new InvalidOperationException("Application file not found or invalid.");
+      // Refuse to launch an arbitrary executable from the elevated KeyRelay process.
+      // Use the existing non-elevated Explorer desktop shell, never Process.Start as fallback.
+      uint pid;IntPtr desktop=GetShellWindow();GetWindowThreadProcessId(desktop,out pid);
+      if(desktop==IntPtr.Zero||pid==0)throw new InvalidOperationException("Desktop shell unavailable.");
+      using(Process p=Process.GetProcessById((int)pid))if(!String.Equals(p.ProcessName,"explorer",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Explorer desktop unavailable.");
+      IntPtr process=OpenProcess(0x1000,false,pid),token=IntPtr.Zero;
+      if(process==IntPtr.Zero)throw new InvalidOperationException("Cannot verify desktop shell.");
+      try{
+        int elevation,returned;
+        if(!OpenProcessToken(process,8,out token)||!GetTokenInformation(token,20,out elevation,4,out returned)||elevation!=0)throw new InvalidOperationException("Desktop shell is elevated or unverifiable; launch refused.");
+      }finally{if(token!=IntPtr.Zero)CloseHandle(token);CloseHandle(process);}
+      dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+      dynamic windows=shell.Windows();object location=0,root=0;int shellHwnd=0;
+      dynamic view=windows.FindWindowSW(ref location,ref root,8,out shellHwnd,1);
+      if(view==null)throw new InvalidOperationException("Cannot obtain desktop shell.");
+      uint actualPid;GetWindowThreadProcessId(new IntPtr(shellHwnd),out actualPid);
+      if(actualPid!=pid)throw new InvalidOperationException("Desktop shell identity changed.");
+      view.Document.Application.ShellExecute(path,"",Path.GetDirectoryName(path),"open",1);
+    }
+    static void RunAdvanced(AdvancedRule r){
+      if(r.Action=="Text"){SendText(r.Payload);return;}
+      if(r.Action=="Launch"){LaunchAsDesktopUser(r.Payload);return;}
+      if(r.Action=="Macro"){foreach(string step in r.Payload.Split(';'))RunAction(step);return;}
+      RunAction(r.Action);
+    }
     public static string LastCaptureError { get; private set; }
     public static string LastSavedPath { get; private set; }
-    public HotkeyWindow() { CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); }
+    public HotkeyWindow() { CreateHandle(new CreateParams { Parent = new IntPtr(-3) });gestureTimer=new System.Windows.Forms.Timer();gestureTimer.Interval=50;gestureTimer.Tick+=delegate {GestureTick();}; }
     public static string Describe(uint key,uint mods) {
       string name=(key>=48&&key<=57)?((char)key).ToString():((Keys)key).ToString();
       return ((mods&2)!=0?"Ctrl + ":"")+((mods&1)!=0?"Alt + ":"")+((mods&4)!=0?"Shift + ":"")+((mods&8)!=0?"Win + ":"")+name;
@@ -784,7 +1012,7 @@ namespace KeySwitch21 {
       return bad.Count==0;
     }
     public void Stop() {
-      StopFunctionRows();StopFunctionProbe();
+      StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
     }
@@ -925,6 +1153,15 @@ namespace KeySwitch21 {
         }
         return;
       }
+      ActiveGesture g;
+      if(m.Msg==WM_HOTKEY&&advancedActive.TryGetValue(m.WParam.ToInt32(),out g)){
+        long l=m.LParam.ToInt64();IntPtr fore=GetForegroundWindow();
+        if(FreshAdvanced()&&unchecked((uint)(Environment.TickCount-GetMessageTime()))<1000&&fore!=IntPtr.Zero&&ScopeMatches(g.Rule.Scope,ForegroundExe(fore))&&((l>>16)&0xFFFF)==g.Rule.Key&&(l&15)==g.Rule.Modifiers){
+          if(g.Target!=fore){g.State=new GestureState();g.Target=fore;}
+          if(g.State.Press(g.Rule.Gesture,ClockMs()))QueueAdvanced(g.Rule,fore);
+        }
+        return;
+      }
       ShortcutRule r;
       if(m.Msg==WM_HOTKEY && active.TryGetValue(m.WParam.ToInt32(),out r)) {
         long l=m.LParam.ToInt64();
@@ -935,7 +1172,7 @@ namespace KeySwitch21 {
       }
       base.WndProc(ref m);
     }
-    public void Dispose() { Stop();DestroyHandle(); }
+    public void Dispose() { Stop();gestureTimer.Dispose();DestroyHandle(); }
   }
 }
 '@
@@ -1016,11 +1253,15 @@ function Update-Shot([switch]$Force){
     [KeySwitch21.ShortcutRule[]]$rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
     if(!$script:cfg.ShortcutsEnabled){[KeySwitch21.ShortcutRule[]]$rules=@()}
     [KeySwitch21.FunctionRowRule[]]$fnRules=@()
-    if($script:cfg.FunctionRowsEnabled -and (Test-Path -LiteralPath $fnPause)){
-      $script:cfg.FunctionRowsEnabled=$false;$script:shotWanted=-1;Save-Config
+    if(($script:cfg.FunctionRowsEnabled -or $script:cfg.AdvancedEnabled -or $script:cfg.AutoProfile) -and (Test-Path -LiteralPath $fnPause)){
+      $script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;$script:shotWanted=-1;Save-Config
     }
     if($script:cfg.FunctionRowsEnabled){$fnRules=@(Get-FunctionRows $script:cfg.FunctionRows)}
-    $requested=($rules.Count -gt 0 -or $fnRules.Count -gt 0)
+    [KeySwitch21.AdvancedRule[]]$advRules=@()
+    if($script:cfg.AdvancedEnabled){$advRules=@(Get-AdvancedRules $script:cfg.AdvancedRules)}
+    $boundProfile=Find-Profile $script:cfg.ActiveProfile
+    if($boundProfile -and $boundProfile.DeviceId){$script:cfg.ShotOnlyUSB=$true;$script:cfg.ShotReceiver=$boundProfile.DeviceId}
+    $requested=($rules.Count -gt 0 -or $fnRules.Count -gt 0 -or $advRules.Count -gt 0)
     $waiting=$false
     if($requested -and $script:cfg.ShotOnlyUSB){
       $id=[string]$script:cfg.ShotReceiver
@@ -1051,6 +1292,7 @@ function Update-Shot([switch]$Force){
     if(!$requested){$script:shotHelper.Stop();$shotStatus.Text=if($waiting){'指定外接鍵盤未連接，快捷鍵已暫停。'}else{'快捷鍵已關閉。'};return}
     [void]$script:shotHelper.ActivateRules($rules)
     if($fnRules.Count -gt 0){[void]$script:shotHelper.ActivateFunctionRows($fnRules,$rules)}
+    if($advRules.Count -gt 0){[void]$script:shotHelper.ActivateAdvanced($advRules,$rules,$fnRules)}
     $shotStatus.Text=$script:shotHelper.LastReport
   }catch{
     $script:shotHelper.Stop();$script:shotWanted=-1
@@ -1117,6 +1359,10 @@ $shotApply.Add_Click({
       $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@(Get-FunctionRows $script:cfg.FunctionRows),$rules)
       if($issue){throw $issue}
     }
+    if($script:cfg.AdvancedEnabled -and $shotEnabled.Checked){
+      $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@(Get-AdvancedRules $script:cfg.AdvancedRules),$rules,[KeySwitch21.FunctionRowRule[]]@())
+      if($issue){throw $issue}
+    }
     $id=[string]$script:cfg.ShotReceiver
     if((($rules.Count -gt 0 -and $shotEnabled.Checked) -or $script:cfg.FunctionRowsEnabled) -and $shotOnly.Checked){
       if($ex.SelectedItem -and (Safe-Id $ex.SelectedItem.Id)){$id=$ex.SelectedItem.Id}
@@ -1139,7 +1385,7 @@ $shotClose.Add_Click({$shotForm.DialogResult=[Windows.Forms.DialogResult]::Cance
 $bShot.Add_Click({Open-Shot})
 $mShot.Add_Click({Open-Shot})
 $mShotOff.Add_Click({
-  try{$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
+  try{$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
 foreach($c in $shotForm.Controls){
   if($c -isnot [Windows.Forms.Button]){$c.ForeColor=$ink}
@@ -1239,7 +1485,7 @@ function Open-FunctionRows{
     [void]$fnForm.ShowDialog($f)
   }finally{
     $script:shotHelper.StopFunctionProbe()
-    $script:shortcutEditing=$false
+    $script:shortcutEditing=($studio -and $studio.Visible)
     Update-Shot -Force
     State $shotStatus.Text
   }
@@ -1279,6 +1525,10 @@ $fnApply.Add_Click({
     [KeySwitch21.FunctionRowRule[]]$rows=@($script:editFn)
     $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows($rows,[KeySwitch21.ShortcutRule[]]@(Active-OrdinaryRules))
     if($issue){throw $issue}
+    if($script:cfg.AdvancedEnabled -and $fnEnabled.Checked){
+      $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@(Get-AdvancedRules $script:cfg.AdvancedRules),[KeySwitch21.ShortcutRule[]]@(Active-OrdinaryRules),$rows)
+      if($issue){throw $issue}
+    }
     if($fnEnabled.Checked -and $rows.Count -eq 0){throw '請先辨識至少一組不同的 F 鍵與 Fn 組合。'}
     $id=[string]$script:cfg.ShotReceiver
     if($fnOnly.Checked -and ($fnEnabled.Checked -or ($script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){
@@ -1299,6 +1549,446 @@ $mFn.Add_Click({Open-FunctionRows})
 $mFnOff.Add_Click({
   try{$script:cfg.FunctionRowsEnabled=$false;Update-Shot -Force;Save-Config;State '功能列反轉已暫停，原按鍵恢復。'}catch{State "無法儲存功能列設定：$_"}
 })
+
+# Keyboard Studio: profile state, visual bindings, advanced shortcuts, preferences and diagnostics.
+function L([string]$zh,[string]$en){if($script:cfg.Language -eq 'en-US'){$en}else{$zh}}
+function Get-AdvancedRules($source){
+  $result=New-Object 'System.Collections.Generic.List[KeySwitch21.AdvancedRule]'
+  foreach($entry in @($source)){
+    if($null -eq $entry){continue}
+    $r=New-Object KeySwitch21.AdvancedRule
+    $r.Key=[uint32]$entry.Key;$r.Modifiers=[uint32]$entry.Modifiers
+    $r.Gesture=[string]$entry.Gesture;$r.Action=[string]$entry.Action;$r.Payload=[string]$entry.Payload;$r.Scope=[string]$entry.Scope
+    $result.Add($r)
+  }
+  return $result.ToArray()
+}
+function Copy-Rules($source){
+  # Clone data rather than retaining references to editable UI objects.
+  return @($source | ForEach-Object {if($null -ne $_){($_ | ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json)}})
+}
+function New-Profile([string]$name,[bool]$clone){
+  $p=[pscustomobject]@{Id=[Guid]::NewGuid().ToString('N');Name=$name;DeviceId='';ShortcutRules=@();FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver=''}
+  if($clone){
+    foreach($key in @('ShortcutRules','FunctionRows','AdvancedRules')){$p.$key=@(Copy-Rules $script:cfg.$key)}
+    foreach($key in @('ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled','ShotOnlyUSB','ShotReceiver')){$p.$key=$script:cfg.$key}
+  }
+  return $p
+}
+function Find-Profile($id){@($script:cfg.Profiles | Where-Object {$_.Id -eq $id}) | Select-Object -First 1}
+function Store-ActiveProfile{
+  $p=Find-Profile $script:cfg.ActiveProfile
+  if(!$p){return}
+  foreach($key in @('ShortcutRules','FunctionRows','AdvancedRules')){$p.$key=@(Copy-Rules $script:cfg.$key)}
+  foreach($key in @('ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled','ShotOnlyUSB','ShotReceiver')){$p.$key=$script:cfg.$key}
+}
+function Profile-Name($id){$p=Find-Profile $id;if($p){$p.Name}else{'Default'}}
+function Validate-ProfileName([string]$name){
+  if([string]::IsNullOrWhiteSpace($name) -or $name.Length -gt 40 -or $name -match '[\r\n\x00-\x1f]'){throw 'Profile name: 1–40 characters.'}
+  if(@($script:cfg.Profiles | Where-Object {$_.Name -eq $name}).Count){throw 'Profile name already exists.'}
+  if(@($script:cfg.Profiles).Count -ge 20){throw 'Maximum 20 profiles.'}
+}
+function Switch-Profile([string]$id){
+  $p=Find-Profile $id
+  if(!$p -or $id -eq $script:cfg.ActiveProfile){return}
+  Store-ActiveProfile
+  foreach($key in @('ShortcutRules','FunctionRows','AdvancedRules')){$script:cfg.$key=@(Copy-Rules $p.$key)}
+  foreach($key in @('ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled','ShotOnlyUSB','ShotReceiver')){$script:cfg.$key=$p.$key}
+  $script:cfg.ActiveProfile=$id
+  Save-Config;Update-Shot -Force
+  $bStudio.Text=('Keyboard Studio  ·  '+$p.Name)
+}
+if($script:shotHelper -and (!$script:cfg.Profiles -or !(Find-Profile $script:cfg.ActiveProfile))){
+  $initialProfile=New-Profile 'Default' $true
+  $script:cfg.Profiles=@($initialProfile);$script:cfg.ActiveProfile=$initialProfile.Id;$script:cfg.DefaultProfile=$initialProfile.Id
+  Save-Config
+}
+if(!(Find-Profile $script:cfg.DefaultProfile)){$script:cfg.DefaultProfile=$script:cfg.ActiveProfile}
+$bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
+
+# English preview for primary controls (legacy device error/driver strings remain Traditional Chinese).
+if($script:cfg.Language -eq 'en-US'){
+  $translations=@{'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇後用下方欄位測試。'='Reconnect, scan and test the selected keyboard below.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入時啟動（屏蔽仍需手動啟用）'='Launch at sign-in (blocking remains manual)';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復並離開'='Restore and exit'}
+  foreach($ctl in $f.Controls){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
+  foreach($ctl in $menu.Items){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
+}
+$studio=New-Object Windows.Forms.Form
+$studio.Text='KeyRelay | Keyboard Studio'
+$studio.ClientSize=New-Object Drawing.Size(880,650);$studio.MinimumSize=New-Object Drawing.Size(896,688)
+$studio.StartPosition='CenterScreen';$studio.Font=$f.Font;$studio.BackColor=$baseColor;$studio.ForeColor=$ink;$studio.AutoScaleMode='Dpi';$studio.FormBorderStyle='FixedDialog';$studio.MaximizeBox=$false;$studio.MinimizeBox=$false
+$tabs=New-Object Windows.Forms.TabControl;$tabs.Location=New-Object Drawing.Point(12,12);$tabs.Size=New-Object Drawing.Size(856,592);$studio.Controls.Add($tabs)
+function Studio-Tab($txt){
+  $p=New-Object Windows.Forms.TabPage;$p.Text=$txt;$p.BackColor=$baseColor;$p.ForeColor=$ink;[void]$tabs.TabPages.Add($p);$p
+}
+function Studio-Label($parent,$txt,$x,$y,$w,$h){
+  $o=New-Object Windows.Forms.Label;$o.Text=$txt;$o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,$h);$o.ForeColor=$ink;$parent.Controls.Add($o);$o
+}
+function Studio-Button($parent,$txt,$x,$y,$w,$h){
+  $o=New-Object Windows.Forms.Button;$o.Text=$txt;$o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,$h);Style-Button $o;$parent.Controls.Add($o);$o
+}
+function Studio-Text($parent,$x,$y,$w,$h,[bool]$multi=$false){
+  $o=New-Object Windows.Forms.TextBox;$o.Multiline=$multi;$o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,$h);$o.BackColor=$surface;$o.ForeColor=$ink;if($multi){$o.ScrollBars='Vertical'};$parent.Controls.Add($o);$o
+}
+function Studio-Combo($parent,$x,$y,$w,$items){
+  $o=New-Object Windows.Forms.ComboBox;$o.DropDownStyle='DropDownList';$o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,30);$o.BackColor=$surface;$o.ForeColor=$ink
+  foreach($item in $items){[void]$o.Items.Add($item)}
+  if($o.Items.Count){$o.SelectedIndex=0};$parent.Controls.Add($o);$o
+}
+function Studio-Check($parent,$txt,$x,$y,$w){
+  $o=New-Object Windows.Forms.CheckBox;$o.Text=$txt;$o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,28);$o.ForeColor=$ink;$parent.Controls.Add($o);$o
+}
+function Studio-List($parent,$x,$y,$w,$h){
+  $o=New-Object Windows.Forms.ListBox;$o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,$h);$o.BackColor=$surface;$o.ForeColor=$ink;$parent.Controls.Add($o);$o
+}
+function Studio-Capture($parent,$x,$y,$w){
+  if($script:shotHelper){$o=New-Object KeySwitch21.CaptureBox}else{$o=New-Object Windows.Forms.TextBox;$o.Enabled=$false}
+  $o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,30);$o.BackColor=$surface;$o.ForeColor=$ink;$parent.Controls.Add($o);$o
+}
+$visualTab=Studio-Tab (L '鍵盤配置' 'Keyboard')
+$profileTab=Studio-Tab (L '設定檔' 'Profiles')
+$advancedTab=Studio-Tab (L '進階快捷鍵' 'Advanced')
+$settingsTab=Studio-Tab (L '設定與診斷' 'Settings')
+$studioStatus=Studio-Label $studio '' 18 612 694 32
+$studioClose=Studio-Button $studio (L '完成' 'Done') 734 611 132 32
+$studioClose.Add_Click({$studio.Close()})
+$visualTitle=Studio-Label $visualTab (L '點選按鍵，設定你想執行的功能' 'Select a key and choose an action') 18 14 806 30
+$visualTitle.Font=New-Object Drawing.Font('Microsoft JhengHei UI',15,[Drawing.FontStyle]::Bold)
+$null=Studio-Label $visualTab (L '已設定的按鍵會顯示深色／淺色反白。按鍵辨識欄僅在獲得焦點時讀取。' 'Configured keys are highlighted. The capture field reads keys only while focused.') 18 48 808 23
+$script:keyButtons=@{}
+$layout=@(
+  @('Esc:27','F1:112','F2:113','F3:114','F4:115','F5:116','F6:117','F7:118','F8:119','F9:120','F10:121','F11:122','F12:123','PrtSc:44','Ins:45'),
+  @('~:192','1:49','2:50','3:51','4:52','5:53','6:54','7:55','8:56','9:57','0:48','-:189','=:187','Bksp:8','Del:46'),
+  @('Tab:9','Q:81','W:87','E:69','R:82','T:84','Y:89','U:85','I:73','O:79','P:80','[:219',']:221','Home:36','PgUp:33'),
+  @('Caps:20','A:65','S:83','D:68','F:70','G:71','H:72','J:74','K:75','L:76',';:186','Quote:222','Enter:13','End:35','PgDn:34'),
+  @('Shift:16','Z:90','X:88','C:67','V:86','B:66','N:78','M:77',',:188','.:190','/:191','↑:38','←:37','↓:40','→:39'),
+  @('Ctrl:17','Win:91','Alt:18','Space:32','Mute:173','Vol−:174','Vol+:175','Prev:177','Play:179','Next:176','Stop:178')
+)
+for($row=0;$row -lt $layout.Count;$row++){
+  for($col=0;$col -lt $layout[$row].Count;$col++){
+    $part=$layout[$row][$col].Split(':');$key=[uint32]$part[1]
+    $btn=Studio-Button $visualTab $part[0] (18+$col*54) (78+$row*38) 50 34
+    $btn.Tag=$key;$script:keyButtons[[int]$key]=$btn
+    $btn.Add_Click({
+      param($sender,$eventArgs)
+      $key=[uint32]$sender.Tag
+      if($key -in @(16,17,18,91)){
+        switch($key){16{$vShift.Checked=!$vShift.Checked}17{$vCtrl.Checked=!$vCtrl.Checked}18{$vAlt.Checked=!$vAlt.Checked}91{$vWin.Checked=!$vWin.Checked}};return
+      }
+      $mods=0;if($vCtrl.Checked){$mods+=2};if($vAlt.Checked){$mods+=1};if($vShift.Checked){$mods+=4};if($vWin.Checked){$mods+=8}
+      if($script:shotHelper){$vCapture.SetCapture($key,$mods)}
+      $studioStatus.Text=(L '已選擇：' 'Selected: ')+[KeySwitch21.HotkeyWindow]::Describe($key,$mods)
+    })
+  }
+}
+$vCtrl=Studio-Check $visualTab 'Ctrl' 18 310 70
+$vAlt=Studio-Check $visualTab 'Alt' 94 310 70
+$vShift=Studio-Check $visualTab 'Shift' 170 310 78
+$vWin=Studio-Check $visualTab 'Win' 254 310 70
+$vCapture=Studio-Capture $visualTab 18 343 336
+$vActions=Studio-Combo $visualTab 366 343 270 @($script:shortcutActions.Keys)
+$vSave=Studio-Button $visualTab (L '套用規則' 'Apply') 646 342 180 34
+Style-Button $vSave $true
+$vList=Studio-List $visualTab 18 387 808 118
+$vRemove=Studio-Button $visualTab (L '移除選取規則' 'Remove selected') 18 512 170 32
+$vEnabled=Studio-Check $visualTab (L '啟用一般快捷鍵' 'Enable ordinary shortcuts') 206 512 260
+$vFn=Studio-Button $visualTab (L 'Fn 反轉設定' 'Fn calibration') 646 512 180 32
+function Refresh-Visual{
+  $vList.Items.Clear()
+  $rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
+  foreach($rule in $rules){[void]$vList.Items.Add(([KeySwitch21.HotkeyWindow]::Describe($rule.Key,$rule.Modifiers)+' → '+(Action-Name $rule.Action)))}
+  foreach($key in @($script:keyButtons.Keys)){
+    $button=$script:keyButtons[$key];$configured=@($rules | Where-Object {$_.Key -eq $key}).Count -gt 0
+    Style-Button $button $configured
+  }
+  $vEnabled.Checked=[bool]$script:cfg.ShortcutsEnabled
+}
+$vCapture.Add_TextChanged({
+  if(!$script:shotHelper){return}
+  $k=[int]$vCapture.CapturedKey
+  if($k -gt 0){$studioStatus.Text=(L '目前按鍵：' 'Detected: ')+$vCapture.Text}
+  if($script:keyButtons.ContainsKey($k)){$script:keyButtons[$k].BackColor=[Drawing.Color]::FromArgb(91,141,121);$script:keyButtons[$k].ForeColor=[Drawing.Color]::White}
+})
+function Validate-ProfileRules($normal,$fnrows,$advanced){
+  $issue=[KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
+  $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnrows),[KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
+  $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@($advanced),[KeySwitch21.ShortcutRule[]]@($normal),[KeySwitch21.FunctionRowRule[]]@($fnrows));if($issue){throw $issue}
+}
+$vSave.Add_Click({
+  try{
+    if(!$vCapture.CapturedKey){throw 'Select or capture a key first.'}
+    $r=New-Object KeySwitch21.ShortcutRule;$r.Key=$vCapture.CapturedKey;$r.Modifiers=$vCapture.CapturedModifiers;$r.Action=$script:shortcutActions[[string]$vActions.SelectedItem]
+    $next=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {!($_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers)});$next+=$r
+    Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+    $script:cfg.ShortcutRules=@($next);$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config;Refresh-Visual;$studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
+  }catch{$studioStatus.Text=$_.Exception.Message}
+})
+$vList.Add_SelectedIndexChanged({
+  if($vList.SelectedIndex -lt 0){return}
+  $r=@(Get-ShortcutRules $script:cfg.ShortcutRules)[$vList.SelectedIndex];$vCapture.SetCapture($r.Key,$r.Modifiers);$vActions.SelectedItem=Action-Name $r.Action
+})
+$vRemove.Add_Click({
+  $idx=$vList.SelectedIndex;if($idx -lt 0){return}
+  $list=@(Get-ShortcutRules $script:cfg.ShortcutRules);$script:cfg.ShortcutRules=@(for($i=0;$i -lt $list.Count;$i++){if($i -ne $idx){$list[$i]}})
+  Save-Config;Refresh-Visual
+})
+$vEnabled.Add_Click({$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config})
+$vFn.Add_Click({
+  # Keep Studio's editing boundary across the nested modal.
+  try{Open-FunctionRows}finally{$script:shortcutEditing=$true;if($script:shotHelper){$script:shotHelper.Stop()};Refresh-Visual}
+})
+# Profiles
+$null=Studio-Label $profileTab (L '鍵盤設定檔' 'Keyboard profiles') 18 18 790 34
+$pList=Studio-List $profileTab 18 62 808 216
+$null=Studio-Label $profileTab (L '新設定檔名稱' 'New profile name') 18 290 800 23
+$pName=Studio-Text $profileTab 18 318 405 30
+$pNew=Studio-Button $profileTab (L '新增空白' 'New blank') 435 316 185 34
+$pClone=Studio-Button $profileTab (L '複製目前' 'Clone active') 632 316 194 34
+$pUse=Studio-Button $profileTab (L '切換選取' 'Activate') 18 364 185 34
+$pBind=Studio-Button $profileTab (L '綁定主畫面外接鍵盤' 'Bind selected device') 215 364 239 34
+$pUnbind=Studio-Button $profileTab (L '解除綁定' 'Unbind') 466 364 168 34
+$pDelete=Studio-Button $profileTab (L '刪除設定檔' 'Delete profile') 646 364 180 34
+$pImport=Studio-Button $profileTab (L '匯入 JSON' 'Import JSON') 18 411 185 34
+$pExport=Studio-Button $profileTab (L '匯出目前 JSON' 'Export active JSON') 215 411 239 34
+$pAuto=Studio-Check $profileTab (L '依已連線的 USB／藍牙鍵盤自動切換（未匹配回 Default）' 'Auto switch by connected device (fallback: Default)') 18 461 808
+$null=Studio-Label $profileTab (L '設定檔切換只變更快捷鍵，不會啟用筆電輸入屏蔽。匯入不含裝置身分與啟用狀態。' 'Profiles change shortcuts only. Imports exclude device identities and are disabled by default.') 18 501 808 48
+function Refresh-Profiles{
+  $pList.Items.Clear()
+  foreach($p in @($script:cfg.Profiles)){
+    $mark=if($p.Id -eq $script:cfg.ActiveProfile){'● '}else{'○ '}
+    $bound=if($p.DeviceId){'  ·  '+(L '已綁定' 'Bound')}else{''}
+    [void]$pList.Items.Add($mark+$p.Name+$bound)
+    if($p.Id -eq $script:cfg.ActiveProfile){$pList.SelectedIndex=$pList.Items.Count-1}
+  }
+  $pAuto.Checked=[bool]$script:cfg.AutoProfile
+}
+function Selected-Profile{if($pList.SelectedIndex -lt 0){throw 'Select a profile.'};@($script:cfg.Profiles)[$pList.SelectedIndex]}
+function Add-NewProfile([bool]$clone){
+  try{$name=$pName.Text.Trim();Validate-ProfileName $name;Store-ActiveProfile;$p=New-Profile $name $clone;$script:cfg.Profiles=@($script:cfg.Profiles)+@($p);$script:cfg.AutoProfile=$false;Switch-Profile $p.Id;Refresh-Studio;$pName.Clear()}catch{$studioStatus.Text=$_.Exception.Message}
+}
+$pNew.Add_Click({Add-NewProfile $false});$pClone.Add_Click({Add-NewProfile $true})
+$pUse.Add_Click({try{$p=Selected-Profile;$script:cfg.AutoProfile=$false;Switch-Profile $p.Id;Save-Config;Refresh-Studio}catch{$studioStatus.Text=$_.Exception.Message}})
+$pBind.Add_Click({
+  try{
+    $p=Selected-Profile
+    if($p.Id -eq $script:cfg.DefaultProfile){throw 'Default is the unbound fallback. Create another profile first.'}
+    if(!$ex.SelectedItem -or $ex.SelectedItem.Kind -notin @('USB','Bluetooth') -or !(Safe-Id $ex.SelectedItem.Id)){throw 'Scan/select a USB or Bluetooth keyboard in the main window first.'}
+    $id=$ex.SelectedItem.Id
+    if(@($script:cfg.Profiles | Where-Object {$_.Id -ne $p.Id -and $_.DeviceId -eq $id}).Count){throw 'This device is already assigned.'}
+    $p.DeviceId=$id;$p.ShotReceiver=$id;$p.ShotOnlyUSB=$true
+    if($p.Id -eq $script:cfg.ActiveProfile){$script:cfg.ShotReceiver=$id;$script:cfg.ShotOnlyUSB=$true}
+    Save-Config;Refresh-Profiles
+  }catch{$studioStatus.Text=$_.Exception.Message}
+})
+$pUnbind.Add_Click({
+  try{$p=Selected-Profile;$p.DeviceId='';$p.ShotReceiver='';$p.ShotOnlyUSB=$false;if($p.Id -eq $script:cfg.ActiveProfile){$script:cfg.ShotReceiver='';$script:cfg.ShotOnlyUSB=$false};Save-Config;Refresh-Profiles}catch{$studioStatus.Text=$_.Exception.Message}
+})
+$pDelete.Add_Click({
+  try{
+    $p=Selected-Profile;if($p.Id -eq $script:cfg.DefaultProfile){throw 'Default profile cannot be deleted.'}
+    if([Windows.Forms.MessageBox]::Show((L '刪除此設定檔？' 'Delete this profile?'),'KeyRelay','YesNo','Question') -ne 'Yes'){return}
+    if($p.Id -eq $script:cfg.ActiveProfile){Switch-Profile $script:cfg.DefaultProfile}
+    $script:cfg.Profiles=@($script:cfg.Profiles | Where-Object {$_.Id -ne $p.Id});Save-Config;Refresh-Studio
+  }catch{$studioStatus.Text=$_.Exception.Message}
+})
+$pAuto.Add_Click({
+  try{if($pAuto.Checked -and @($script:cfg.Profiles | Where-Object {$_.DeviceId}).Count -eq 0){$pAuto.Checked=$false;throw 'Bind at least one non-default profile first.'};if($pAuto.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force};$script:cfg.AutoProfile=$pAuto.Checked;Save-Config}catch{$studioStatus.Text=$_.Exception.Message}
+})
+$pExport.Add_Click({
+  $dlg=New-Object Windows.Forms.SaveFileDialog;$dlg.Filter='JSON (*.json)|*.json';$dlg.FileName='KeyRelay-profile.json'
+  try{
+    if($dlg.ShowDialog($studio) -eq 'OK'){
+      Store-ActiveProfile;$p=Find-Profile $script:cfg.ActiveProfile
+      # Exclude attached device identities, enable flags and local paths/quick text from portable files by default.
+      $portable=@($p.AdvancedRules | Where-Object {$_.Action -notin @('Launch','Text')})
+      $out=[pscustomobject]@{Schema='KeyRelay.Profile.1';Name=$p.Name;ShortcutRules=@($p.ShortcutRules);FunctionRows=@($p.FunctionRows);AdvancedRules=$portable}
+      $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $dlg.FileName -Encoding UTF8
+      $studioStatus.Text=(L '已匯出（排除啟動路徑與快捷文字）。' 'Exported (launch paths and quick text excluded).')
+    }
+  }catch{$studioStatus.Text=$_.Exception.Message}finally{$dlg.Dispose()}
+})
+$pImport.Add_Click({
+  $dlg=New-Object Windows.Forms.OpenFileDialog;$dlg.Filter='JSON (*.json)|*.json'
+  try{
+    if($dlg.ShowDialog($studio) -ne 'OK'){return}
+    if((Get-Item -LiteralPath $dlg.FileName).Length -gt 262144){throw 'Profile file too large.'}
+    $data=Get-Content -LiteralPath $dlg.FileName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if($data.Schema -ne 'KeyRelay.Profile.1'){throw 'Unsupported profile schema.'}
+    $name=([string]$data.Name).Trim();if(@($script:cfg.Profiles | Where-Object {$_.Name -eq $name}).Count){$name=($name.Substring(0,[Math]::Min(25,$name.Length))+' imported '+(Get-Date -Format 'HHmmss'))}
+    Validate-ProfileName $name
+    $normal=@(Get-ShortcutRules $data.ShortcutRules);$fnrows=@(Get-FunctionRows $data.FunctionRows)
+    $adv=@(Get-AdvancedRules @($data.AdvancedRules | Where-Object {$_.Action -notin @('Launch','Text')}))
+    Validate-ProfileRules $normal $fnrows $adv
+    $p=New-Profile $name $false;$p.ShortcutRules=$normal;$p.FunctionRows=$fnrows;$p.AdvancedRules=$adv
+    $script:cfg.Profiles=@($script:cfg.Profiles)+@($p);Save-Config;Refresh-Profiles;$studioStatus.Text=(L '匯入完成；所有規則停用，請檢查後手動啟用。' 'Imported disabled. Review before enabling.')
+  }catch{$studioStatus.Text=$_.Exception.Message}finally{$dlg.Dispose()}
+})
+# Advanced hotkeys editor
+$null=Studio-Label $advancedTab (L '雙擊、長按及依應用程式啟用的快捷鍵' 'Double press, long press and application-scoped shortcuts') 18 12 808 32
+$aList=Studio-List $advancedTab 18 50 808 132
+$null=Studio-Label $advancedTab (L '按鍵／組合鍵' 'Key / chord') 18 193 250 22
+$null=Studio-Label $advancedTab (L '觸發方式' 'Trigger') 292 193 165 22
+$null=Studio-Label $advancedTab (L '動作' 'Action') 478 193 348 22
+$aCapture=Studio-Capture $advancedTab 18 217 260
+$aGesture=Studio-Combo $advancedTab 292 217 172 @('Press','Double','Hold')
+$script:advActions=[ordered]@{}
+foreach($name in $script:shortcutActions.Keys){$script:advActions[$name]=$script:shortcutActions[$name]}
+$script:advActions[(L '啟動應用程式（選擇 EXE）' 'Launch app (EXE)')]='Launch'
+$script:advActions[(L '輸入快捷文字' 'Insert text')]='Text'
+$script:advActions[(L '執行動作序列' 'Action sequence')]='Macro'
+$aAction=Studio-Combo $advancedTab 478 217 348 @($script:advActions.Keys)
+$null=Studio-Label $advancedTab (L '限定前景應用程式（例如 notepad.exe；留白為全域）' 'Foreground app (e.g. notepad.exe; blank = global)') 18 260 808 23
+$aScope=Studio-Text $advancedTab 18 285 808 30
+$null=Studio-Label $advancedTab (L '動作參數：EXE 路徑／文字／巨集動作代碼（以 ; 分隔，最多 5 步）' 'Payload: EXE path / text / macro action codes (semicolon delimited, max 5)') 18 325 808 25
+$aPayload=Studio-Text $advancedTab 18 351 650 66 $true
+$aBrowse=Studio-Button $advancedTab (L '選擇 EXE' 'Browse EXE') 680 351 146 33
+$aMacro=Studio-Button $advancedTab (L '巨集範例' 'Macro sample') 680 388 146 29
+$null=Studio-Label $advancedTab (L 'Double：420ms 內按兩次；Hold：650ms。未達條件時快捷鍵仍被保留，不傳出原按鍵。' 'Double: 420ms; Hold: 650ms. A reserved advanced shortcut does not pass through if the gesture fails.') 18 425 808 42
+$aAdd=Studio-Button $advancedTab (L '新增規則' 'Add rule') 18 472 150 32
+$aEdit=Studio-Button $advancedTab (L '更新選取' 'Update selected') 180 472 165 32
+$aDel=Studio-Button $advancedTab (L '移除選取' 'Remove selected') 357 472 165 32
+$aEnabled=Studio-Check $advancedTab (L '啟用進階快捷鍵' 'Enable advanced shortcuts') 18 515 300
+$aApply=Studio-Button $advancedTab (L '儲存並套用' 'Save and apply') 646 510 180 34
+Style-Button $aApply $true
+$script:editAdv=@()
+function Advanced-Name($id){foreach($name in $script:advActions.Keys){if($script:advActions[$name] -eq $id){return $name}};return $id}
+function Render-Advanced{
+  $aList.Items.Clear()
+  foreach($r in $script:editAdv){
+    $scope=if($r.Scope){$r.Scope}else{'Global'}
+    [void]$aList.Items.Add(('{0} · {1} → {2}  [{3}]' -f [KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers),$r.Gesture,(Advanced-Name $r.Action),$scope))
+  }
+}
+function Load-Advanced{
+  $script:editAdv=@(Get-AdvancedRules $script:cfg.AdvancedRules);Render-Advanced;$aEnabled.Checked=[bool]$script:cfg.AdvancedEnabled
+  $aCapture.SetCapture(0,0);$aScope.Clear();$aPayload.Clear()
+}
+function Edit-Advanced([bool]$replace){
+  try{
+    if(!$aCapture.CapturedKey){throw 'Capture a shortcut first.'}
+    $r=New-Object KeySwitch21.AdvancedRule
+    $r.Key=$aCapture.CapturedKey;$r.Modifiers=$aCapture.CapturedModifiers;$r.Gesture=[string]$aGesture.SelectedItem;$r.Action=$script:advActions[[string]$aAction.SelectedItem];$r.Scope=$aScope.Text.Trim()
+    $r.Payload=if($r.Action -in @('Launch','Macro')){$aPayload.Text.Trim()}elseif($r.Action -eq 'Text'){$aPayload.Text}else{''}
+    $next=@($script:editAdv)
+    if($replace){if($aList.SelectedIndex -lt 0){throw 'Select a rule to update.'};$next[$aList.SelectedIndex]=$r}else{$next+=$r}
+    Validate-ProfileRules @(Get-ShortcutRules $script:cfg.ShortcutRules) @(Get-FunctionRows $script:cfg.FunctionRows) $next
+    if($r.Action -eq 'Launch' -and !(Test-Path -LiteralPath $r.Payload -PathType Leaf)){throw 'Application file does not exist.'}
+    $script:editAdv=$next;Render-Advanced;$studioStatus.Text=(L '規則已加入；請按儲存並套用。' 'Rule edited. Save to apply.')
+  }catch{$studioStatus.Text=$_.Exception.Message}
+}
+$aAdd.Add_Click({Edit-Advanced $false});$aEdit.Add_Click({Edit-Advanced $true})
+$aDel.Add_Click({$idx=$aList.SelectedIndex;if($idx -ge 0){$script:editAdv=@(for($i=0;$i -lt $script:editAdv.Count;$i++){if($i -ne $idx){$script:editAdv[$i]}});Render-Advanced}})
+$aList.Add_SelectedIndexChanged({if($aList.SelectedIndex -ge 0){$r=$script:editAdv[$aList.SelectedIndex];$aCapture.SetCapture($r.Key,$r.Modifiers);$aGesture.SelectedItem=$r.Gesture;$aAction.SelectedItem=Advanced-Name $r.Action;$aScope.Text=$r.Scope;$aPayload.Text=$r.Payload}})
+$aBrowse.Add_Click({
+  $dlg=New-Object Windows.Forms.OpenFileDialog;$dlg.Filter='Windows application (*.exe)|*.exe'
+  try{if($dlg.ShowDialog($studio) -eq 'OK'){$aPayload.Text=$dlg.FileName;$aAction.SelectedItem=Advanced-Name 'Launch'}}finally{$dlg.Dispose()}
+})
+$aMacro.Add_Click({$aAction.SelectedItem=Advanced-Name 'Macro';$aPayload.Text='VolumeDown;Save';$studioStatus.Text='Built-in codes: Clipboard, Save, VolumeUp, VolumeDown, Mute, PlayPause, Previous, Next, Calculator, Explorer, BrightnessUp, BrightnessDown'})
+$aApply.Add_Click({
+  try{
+    Validate-ProfileRules @(Get-ShortcutRules $script:cfg.ShortcutRules) @(Get-FunctionRows $script:cfg.FunctionRows) $script:editAdv
+    if($aEnabled.Checked -and @($script:editAdv | Where-Object {$_.Action -in @('Launch','Text','Macro')}).Count -gt 0){
+      if([Windows.Forms.MessageBox]::Show((L '進階動作可能啟動程式、輸入文字或截圖。請確認所有規則皆由你設定；快捷文字以本機明文儲存，請勿存放密碼。' 'Advanced actions may launch apps, type text or capture screens. Review every rule. Text is stored locally in plain text; do not store passwords.'),'KeyRelay','YesNo','Warning') -ne 'Yes'){return}
+    }
+    if($aEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
+    $script:cfg.AdvancedRules=@($script:editAdv);$script:cfg.AdvancedEnabled=$aEnabled.Checked;Save-Config
+    $studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
+  }catch{$studioStatus.Text=$_.Exception.Message}
+})
+# Settings and privacy-respecting diagnostics
+$null=Studio-Label $settingsTab (L '外觀與語言' 'Appearance and language') 18 18 808 34
+$null=Studio-Label $settingsTab (L '主題' 'Theme') 18 65 160 23
+$sTheme=Studio-Combo $settingsTab 18 92 235 @('System','Light','Dark')
+$null=Studio-Label $settingsTab (L '語言（英文預覽）' 'Language (English preview)') 275 65 245 23
+$sLanguage=Studio-Combo $settingsTab 275 92 235 @('zh-TW','en-US')
+$sSave=Studio-Button $settingsTab (L '儲存偏好' 'Save preferences') 532 91 180 34
+$null=Studio-Label $settingsTab (L '變更主題／語言後，下次重新開啟程式時套用。舊版驅動警示維持繁中。' 'Theme/language apply after restart. Legacy driver warnings remain in Traditional Chinese.') 18 132 808 42
+$null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808 28
+$sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
+$sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
+$sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
+$sUpdateStatus=Studio-Label $settingsTab 'KeyRelay 3.5.0 Beta' 18 301 808 44
+$null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
+$sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
+$sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
+$sCopy=Studio-Button $settingsTab (L '複製診斷' 'Copy diagnostics') 250 504 180 32
+$sHelp=Studio-Button $settingsTab (L '問題回報' 'Report an issue') 646 504 180 32
+function Refresh-Diagnostics{
+  $build=[Environment]::OSVersion.Version.Build
+  $hp=$false
+  if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
+  $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
+  $sDiag.Text=("KeyRelay 3.5.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+}
+$script:updateTask=$null
+function Start-ReleaseCheck{
+  if($script:updateTask){return}
+  if(!$script:shotHelper){$sUpdateStatus.Text='Update component unavailable.';return}
+  $sUpdateStatus.Text=(L '正在檢查更新…' 'Checking for updates…');$sCheck.Enabled=$false
+  $script:updateTask=[KeySwitch21.ReleaseCheck]::Start()
+}
+$sCheck.Add_Click({Start-ReleaseCheck})
+$sOpen.Add_Click({Start-Process 'https://s10102125.github.io/KeySwitch/'})
+$sHelp.Add_Click({Start-Process 'https://github.com/s10102125/KeySwitch/issues'})
+$sRefresh.Add_Click({Refresh-Diagnostics})
+$sCopy.Add_Click({if($sDiag.Text){[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製診斷。' 'Diagnostics copied.')}})
+$sSave.Add_Click({
+  $script:cfg.Theme=[string]$sTheme.SelectedItem;$script:cfg.Language=[string]$sLanguage.SelectedItem;$script:cfg.AutoUpdate=$sAuto.Checked;Save-Config
+  $studioStatus.Text=(L '已儲存偏好，請重新開啟 KeyRelay。' 'Preferences saved. Restart KeyRelay.')
+})
+$releaseTimer=New-Object Windows.Forms.Timer;$releaseTimer.Interval=250
+$releaseTimer.Add_Tick({
+  if(!$script:updateTask -or !$script:updateTask.IsCompleted){return}
+  $task=$script:updateTask;$script:updateTask=$null;$sCheck.Enabled=$true
+  try{
+    $result=$task.Result
+    if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
+    $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
+    if($latest -gt [version]'3.5.0'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'KeyRelay',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
+  }catch{$sUpdateStatus.Text='Update check failed.'}
+})
+$releaseTimer.Start()
+function Refresh-Studio{
+  Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics
+  $sTheme.SelectedItem=[string]$script:cfg.Theme;$sLanguage.SelectedItem=[string]$script:cfg.Language;$sAuto.Checked=[bool]$script:cfg.AutoUpdate
+  $studioStatus.Text=(L '目前設定檔：' 'Active profile: ')+(Profile-Name $script:cfg.ActiveProfile)
+}
+function Open-Studio{
+  if(!$script:shotHelper){State 'Keyboard Studio unavailable; reinstall.';return}
+  $script:shortcutEditing=$true;$script:shotHelper.Stop()
+  try{Refresh-Studio;$studio.DialogResult=[Windows.Forms.DialogResult]::None;[void]$studio.ShowDialog($f)}
+  finally{$script:shortcutEditing=$false;Update-Shot -Force;State $shotStatus.Text}
+}
+$bStudio.Add_Click({Open-Studio});$mStudio.Add_Click({Open-Studio})
+# Auto profile selection uses the same read-only, async device snapshot and Bluetooth live proof.
+$script:profileTask=$null;$script:profileStarted=[DateTime]::MinValue;$script:profileLast=[DateTime]::MinValue
+$profileTimer=New-Object Windows.Forms.Timer;$profileTimer.Interval=500
+$profileTimer.Add_Tick({
+  if(!$script:cfg.AutoProfile -or $script:shortcutEditing -or !$script:probeReady){return}
+  if(Test-Path -LiteralPath $fnPause){$script:cfg.AutoProfile=$false;Save-Config;return}
+  try{
+    if($script:profileTask -and $script:profileTask.IsCompleted){
+      $task=$script:profileTask;$script:profileTask=$null;$script:profileLast=Get-Date
+      if(((Get-Date)-$script:profileStarted).TotalMilliseconds -le 2500){
+        $devices=@($task.Result | Where-Object {$_.Kind -in @('USB','Bluetooth') -and $_.Connected})
+        # Explicit nested loops avoid ambiguous pipeline scope and accept exactly one bound device.
+        $matches=@()
+        foreach($p in @($script:cfg.Profiles)){
+          if(!$p.DeviceId){continue}
+          $one=@($devices | Where-Object {$_.InstanceId -eq $p.DeviceId})
+          if($one.Count -eq 1){$matches+= $p}
+        }
+        $target=if($matches.Count -eq 1){$matches[0].Id}else{$script:cfg.DefaultProfile}
+        Switch-Profile $target
+      }else{Switch-Profile $script:cfg.DefaultProfile}
+    }
+    if($script:profileTask -and ((Get-Date)-$script:profileStarted).TotalMilliseconds -gt 2500){Switch-Profile $script:cfg.DefaultProfile}
+    if(!$script:profileTask -and ((Get-Date)-$script:profileLast).TotalMilliseconds -ge 1200){
+      $script:profileStarted=Get-Date;$script:profileTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
+    }
+  }catch{Switch-Profile $script:cfg.DefaultProfile;$script:profileLast=Get-Date}
+})
+$profileTimer.Start()
 
 # Bluetooth connection proof. A paired device is not necessarily connected.
 # Query both protocols without initiating a connection or pairing. UI stays non-blocking.
@@ -1402,6 +2092,12 @@ Update-Shot -Force
 
 
 function Pause-UI([switch]$All){
+  if($All){
+    $script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
+    if($script:shotHelper){$script:shotHelper.Stop()}
+    $script:cfg.ShortcutsEnabled=$false
+    $script:shotWanted=-1
+  }
   if($All -and $script:cfg.FunctionRowsEnabled){
     $script:cfg.FunctionRowsEnabled=$false
     if($script:shotHelper){$script:shotHelper.StopFunctionRows()}
@@ -1511,13 +2207,15 @@ try{
 $timer.Start()
 try{
   # A tray-only context starts hidden if login auto-start was requested.
-  $f.Add_Shown({if($AtLogon -and ($script:armed -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}})
+  $f.Add_Shown({if($AtLogon -and ($script:armed -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}})
+  if($script:cfg.AutoUpdate){Start-ReleaseCheck}
   [Windows.Forms.Application]::Run($f)
 }finally{
   if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000)}
   $timer.Stop();$scanTimer.Stop();$scanTimer.Dispose();$tip.Visible=$false;$tip.Dispose()
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
+  $profileTimer.Stop();$profileTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$studio.Dispose()
   $shotForm.Dispose();$fnForm.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}

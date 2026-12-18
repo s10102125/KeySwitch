@@ -8,8 +8,8 @@ using System.Security.Principal;
 [assembly: AssemblyTitle("KeyRelay Setup")]
 [assembly: AssemblyProduct("KeyRelay")]
 [assembly: AssemblyDescription("KeyRelay Windows installer")]
-[assembly: AssemblyVersion("3.1.0.0")]
-[assembly: AssemblyFileVersion("3.1.0.0")]
+[assembly: AssemblyVersion("3.5.0.0")]
+[assembly: AssemblyFileVersion("3.5.0.0")]
 
 internal static class Setup
 {

@@ -32,7 +32,7 @@ Add-Type -Path @((Join-Path $src 'DeviceProbe.cs'), (Join-Path $src 'Interceptio
 $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
-Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll'
+Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.Core.dll'
 
 # Shortcut rules: preserve Insert / Win+Insert, reject unsafe bare text keys, duplicates and unknown actions.
 function Rule([uint32]$key,[uint32]$mods,[string]$action){
@@ -70,6 +70,78 @@ if([KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,16,$false,$true) -or [Ke
    [KeySwitch21.HotkeyWindow]::FunctionHookDecision(65,0,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$false,$false)){throw 'Function hook safety gate regression'}
 Write-Host 'Function row calibration, collision and injection safety checks passed (no hooks installed).'
 
+
+# Advanced gestures and app scope: no hooks, actual hotkeys or process launches.
+function AdvancedRuleTest([uint32]$key,[uint32]$mods,[string]$gesture,[string]$action,[string]$payload,[string]$scope){
+    $r=New-Object KeySwitch21.AdvancedRule
+    $r.Key=$key;$r.Modifiers=$mods;$r.Gesture=$gesture;$r.Action=$action;$r.Payload=$payload;$r.Scope=$scope;return $r
+}
+[KeySwitch21.AdvancedRule[]]$arules=@((AdvancedRuleTest 114 0 'Double' 'VolumeUp' '' 'notepad.exe'),(AdvancedRuleTest 114 0 'Hold' 'Text' 'hello' 'calc.exe'))
+if([KeySwitch21.HotkeyWindow]::ValidateAdvanced($arules,$normal,$fnRowsTest)){throw 'Disjoint app scopes rejected'}
+if(![KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@((AdvancedRuleTest 65 0 'Press' 'Save' '' '')),$normal,$fnRowsTest)){throw 'Bare typing key accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@((AdvancedRuleTest 45 0 'Double' 'Save' '' '')),$normal,$fnRowsTest)){throw 'Ordinary hotkey collision accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@((AdvancedRuleTest 112 0 'Hold' 'Save' '' '')),$normal,$fnRowsTest)){throw 'Fn collision accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@((AdvancedRuleTest 114 0 'Press' 'Macro' 'Save;cmd.exe' '')),$normal,$fnRowsTest)){throw 'Arbitrary macro command accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@((AdvancedRuleTest 114 0 'Press' 'Launch' 'https://example.com' '')),$normal,$fnRowsTest)){throw 'Remote launch accepted'}
+if(![KeySwitch21.HotkeyWindow]::ValidLaunchPath('C:\Program Files\Valid App\app.exe')){throw 'Local launch path rejected'}
+if([KeySwitch21.HotkeyWindow]::ValidLaunchPath('C:\Windows\..\app.exe')){throw 'Non-canonical launch path accepted'}
+if(![KeySwitch21.HotkeyWindow]::ScopeMatches('notepad.exe','NOTEPAD.EXE') -or [KeySwitch21.HotkeyWindow]::ScopeMatches('notepad.exe','calc.exe')){throw 'Foreground matching regression'}
+$gestureTest=New-Object KeySwitch21.GestureState
+if($gestureTest.Press('Double',0) -or !$gestureTest.Press('Double',400) -or $gestureTest.Press('Double',600)){throw 'Double trigger regression'}
+$gestureTest=New-Object KeySwitch21.GestureState
+if($gestureTest.Press('Hold',0) -or $gestureTest.Tick('Hold',649,$true) -or !$gestureTest.Tick('Hold',650,$true) -or $gestureTest.Tick('Hold',850,$true)){throw 'Hold trigger regression'}
+$gestureTest=New-Object KeySwitch21.GestureState
+[void]$gestureTest.Press('Hold',0);[void]$gestureTest.Tick('Hold',100,$false)
+if($gestureTest.Tick('Hold',750,$true)){throw 'Released hold triggered'}
+$json='[{"tag_name":"v3.1.0-beta","draft":false},{"tag_name":"v3.5.0-beta","draft":false},{"tag_name":"v9.0.0","draft":true},{"tag_name":"nonsense","draft":false}]'
+if([KeySwitch21.ReleaseCheck]::ParseLatest($json) -ne 'v3.5.0-beta'){throw 'Update parser regression'}
+Write-Host 'Advanced rules, gesture timing, application scope and update parsing passed.'
+ 
+# Build the actual Studio controls without running the application or installing any hook.
+# Isolate variables by executing in a child script scope.
+& {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $f=New-Object Windows.Forms.Form;$f.Font=New-Object Drawing.Font('Segoe UI',10)
+    $menu=New-Object Windows.Forms.ContextMenuStrip;$mStudio=$menu.Items.Add('Studio')
+    $bStudio=New-Object Windows.Forms.Button
+    $in=New-Object Windows.Forms.ComboBox;$ex=New-Object Windows.Forms.ComboBox
+    $dir=[IO.Path]::GetTempPath();$fnPause=Join-Path $dir ('KeyRelay-test-'+[Guid]::NewGuid().ToString('N'))
+    $baseColor=[Drawing.Color]::White;$surface=[Drawing.Color]::White;$ink=[Drawing.Color]::Black
+    $script:shotHelper=$true;$script:probeReady=$false;$script:btAvailable=$false
+    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false}
+    $script:shortcutActions=[ordered]@{'Screenshot'='Clipboard';'Save PNG'='Save'}
+    function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile}}
+    function Update-Shot{}
+    function Style-Button($control,[bool]$configured=$false){$control.FlatStyle='Flat'}
+    function State{}
+    $studioTokens=$null;$studioErrors=$null
+    $astStudio=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$studioTokens,[ref]$studioErrors)
+    foreach($name in @('Get-ShortcutRules','Get-FunctionRows','Action-Name')){
+      $definition=$astStudio.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+      . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $section=[regex]::Match($code,'(?ms)^# Keyboard Studio:.*?(?=^# Bluetooth connection proof\.)')
+    if(!$section.Success){throw 'Studio section missing'}
+    try{
+      . ([scriptblock]::Create($section.Value))
+      Refresh-Studio
+      if($tabs.TabPages.Count -ne 4 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
+      $defaultId=$script:cfg.ActiveProfile
+      $profileTest=New-Profile 'Work' $true;$script:cfg.Profiles=@($script:cfg.Profiles)+@($profileTest)
+      Switch-Profile $profileTest.Id
+      if($script:cfg.ActiveProfile -ne $profileTest.Id -or @($script:cfg.ShortcutRules).Count -ne 1){throw 'Profile clone/switch failed'}
+      $script:cfg.ShortcutRules=@();Save-Config;Switch-Profile $defaultId
+      if(@($script:cfg.ShortcutRules).Count -ne 1){throw 'Profile data leaked into fallback'}
+      if($sDiag.Text -match 'hello|notepad.exe'){throw 'Diagnostic privacy regression'}
+      Write-Host 'Studio controls, legacy migration, profile cloning/isolation and diagnostics passed (no hooks or app launches).'
+    }finally{
+      if($profileTimer){$profileTimer.Stop();$profileTimer.Dispose()}
+      if($releaseTimer){$releaseTimer.Stop();$releaseTimer.Dispose()}
+      if($studio){$studio.Dispose()};$f.Dispose();$menu.Dispose();$bStudio.Dispose();$in.Dispose();$ex.Dispose()
+      $script:shotHelper=$null
+    }
+}
 
 # Bluetooth classification must take precedence over its host USB radio.
 if ([KeySwitch22.DeviceProbe]::Classify('HID\Example', [string[]]@('BTHENUM\Dev_001122334455\A','USB\VID_1234&PID_5678'), $true) -ne 'Bluetooth') { throw 'Classic Bluetooth classified as USB' }
