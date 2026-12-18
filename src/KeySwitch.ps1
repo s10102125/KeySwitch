@@ -277,7 +277,7 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.5.2 Beta | 鍵盤管理'
+$f.Text='LAYR 3.5.3 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -324,7 +324,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.5.2 Beta' 627 26 125 26
+$ver=Label '3.5.3 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -365,6 +365,7 @@ if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $mOpen=$menu.Items.Add('開啟設定')
 $mShot=$menu.Items.Add('快捷鍵管理')
+$mScreenshots=$menu.Items.Add('開啟截圖資料夾')
 $mStudio=$menu.Items.Add('Keyboard Studio')
 $mFn=$menu.Items.Add('功能列設定')
 $mFnOff=$menu.Items.Add('暫停功能列反轉')
@@ -577,7 +578,7 @@ namespace KeySwitch21 {
   // ordinary text, modifiers and injected events are never collected or stored.
   internal sealed class FunctionRowHook : IDisposable {
     const int WH_KEYBOARD_LL=13;
-    const uint WM_QUIT=0x12, WM_FN=0x8041, WM_PROBE=0x8042;
+    const uint WM_QUIT=0x12, WM_FN=0x8041, WM_PROBE=0x8042, WM_SCREENSHOT=0x8043;
     [StructLayout(LayoutKind.Sequential)] struct KeyData {
       public uint Key, Scan, Flags, Time; public UIntPtr Extra;
     }
@@ -600,6 +601,7 @@ namespace KeySwitch21 {
     readonly IntPtr target;
     readonly int generation;
     readonly bool probe;
+    readonly bool screenshotPair, screenshotClipboard;
     readonly HookProc callback;
     readonly System.Threading.ManualResetEvent ready=new System.Threading.ManualResetEvent(false);
     readonly System.Threading.Thread thread;
@@ -609,9 +611,10 @@ namespace KeySwitch21 {
     internal void Beat(){System.Threading.Interlocked.Exchange(ref heartbeat,Stopwatch.GetTimestamp());}
     bool Fresh(){return Stopwatch.GetTimestamp()-System.Threading.Interlocked.Read(ref heartbeat)<Stopwatch.Frequency*3/2;}
     uint threadId;
-    internal FunctionRowHook(FunctionRowRule[] rows,IntPtr target,int generation,bool probe=false) {
-      this.target=target;this.generation=generation;this.probe=probe;
-      if(probe){for(uint k=112;k<=183;k++)if(IsCandidate(k))keys.Add(k);}
+    internal FunctionRowHook(FunctionRowRule[] rows,IntPtr target,int generation,bool probe=false,bool screenshotPair=false,bool screenshotClipboard=false) {
+      this.target=target;this.generation=generation;this.probe=probe;this.screenshotPair=screenshotPair;this.screenshotClipboard=screenshotClipboard;
+      if(screenshotPair)keys.Add(45);
+      else if(probe){for(uint k=112;k<=183;k++)if(IsCandidate(k))keys.Add(k);}
       else foreach(var r in rows){keys.Add(r.Key);keys.Add(r.ReturnKey);}
       callback=Handle;
       thread=new System.Threading.Thread(Loop);thread.IsBackground=true;thread.Start();
@@ -632,6 +635,20 @@ namespace KeySwitch21 {
     }
     internal static bool ModifiersDown() {
       return GetAsyncKeyState(16)<0||GetAsyncKeyState(17)<0||GetAsyncKeyState(18)<0||GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0;
+    }
+    internal static uint ExactModifiers(){
+      uint mods=0;
+      if(GetAsyncKeyState(18)<0)mods|=1;
+      if(GetAsyncKeyState(17)<0)mods|=2;
+      if(GetAsyncKeyState(16)<0)mods|=4;
+      if(GetAsyncKeyState(91)<0||GetAsyncKeyState(92)<0)mods|=8;
+      return mods;
+    }
+    internal static int ScreenshotAction(uint key,uint mods,uint flags,bool clipboard,bool save){
+      if(key!=45||(flags&0x32)!=0)return 0; // Ignore injected/Alt events.
+      if(mods==8&&save)return 2;
+      if(mods==0&&clipboard)return 1;
+      return 0;
     }
     internal static bool IsCandidate(uint key){return (key>=112&&key<=135)||(key>=166&&key<=183);}
     internal static bool ShouldIntercept(uint key,uint flags,bool modifier,bool mapped) {
@@ -654,6 +671,15 @@ namespace KeySwitch21 {
                   return CallNextHookEx(IntPtr.Zero,code,w,l);
                 }
                 if(held.Contains(key))return new IntPtr(1);
+                // Only the configured Insert screenshot pair bypasses MOD_WIN registration.
+                // Preserve all unrelated key combinations, do not inspect characters or intercept Win itself.
+                if(screenshotPair){
+                  int action=ScreenshotAction(key,ExactModifiers(),data.Flags,screenshotClipboard,true);
+                  if(action!=0&&PostMessage(target,WM_SCREENSHOT,new IntPtr(action),new IntPtr(generation))){
+                    held.Add(key);return new IntPtr(1);
+                  }
+                  return CallNextHookEx(IntPtr.Zero,code,w,l);
+                }
                 if(ShouldIntercept(key,data.Flags,ModifiersDown(),true)&&
                   PostMessage(target,WM_FN,new IntPtr((int)key),new IntPtr(generation))) {
                   held.Add(key);return new IntPtr(1);
@@ -736,6 +762,46 @@ namespace KeySwitch21 {
       });
     }
   }
+  // Lightweight no-focus screenshot feedback. Only shown after an explicit capture.
+  public sealed class ScreenshotToast : Form {
+    readonly Label heading,detail;
+    readonly Button folder,close;
+    readonly System.Windows.Forms.Timer timer;
+    string output;
+    public ScreenshotToast(){
+      FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
+      StartPosition=FormStartPosition.Manual;ClientSize=new Size(360,116);AutoScaleMode=AutoScaleMode.Dpi;
+      BackColor=Color.FromArgb(30,30,32);ForeColor=Color.White;
+      Font=new Font("Microsoft JhengHei UI",9F);
+      var mark=new Label{Text="LAYR  /  截圖",ForeColor=Color.FromArgb(180,180,183),Location=new Point(17,8),Size=new Size(285,18)};
+      heading=new Label{Location=new Point(17,29),Size=new Size(306,25),Font=new Font("Microsoft JhengHei UI",12F,FontStyle.Bold)};
+      detail=new Label{Location=new Point(17,58),Size=new Size(326,27),AutoEllipsis=true,ForeColor=Color.FromArgb(221,220,218)};
+      folder=new Button{Text="開啟資料夾",Location=new Point(17,86),Size=new Size(113,24),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(55,55,58),ForeColor=Color.White};
+      folder.FlatAppearance.BorderSize=0;
+      close=new Button{Text="×",Location=new Point(320,4),Size=new Size(32,28),FlatStyle=FlatStyle.Flat,BackColor=BackColor,ForeColor=Color.White};
+      close.FlatAppearance.BorderSize=0;
+      close.Click+=delegate{Dismiss();};
+      folder.Click+=delegate{try{if(!String.IsNullOrEmpty(output)){string dir=Path.GetDirectoryName(output);if(Directory.Exists(dir))Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+dir+"\"");}}catch{}Dismiss();};
+      Controls.AddRange(new Control[]{mark,heading,detail,folder,close});
+      timer=new System.Windows.Forms.Timer();timer.Tick+=delegate{Dismiss();};
+    }
+    protected override bool ShowWithoutActivation{get{return true;}}
+    protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;return p;}}
+    public void Dismiss(){timer.Stop();Hide();}
+    public void Present(bool ok,bool save,string path,string error){
+      output=ok&&save?path:null;
+      heading.Text=ok?(save?"截圖已儲存":"已複製到剪貼簿"):"截圖失敗";
+      detail.Text=ok?(save?(path??""):"可使用 Ctrl + V 貼上圖片"):(error??"");
+      bool canOpen=ok&&save;folder.Visible=canOpen;
+      heightAdjust(canOpen);
+      Rectangle area=Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
+      Location=new Point(Math.Max(area.Left,area.Right-Width-12),Math.Max(area.Top,area.Bottom-Height-12));
+      if(!Visible)Show();
+      timer.Stop();timer.Interval=ok?(save?5000:3000):7500;timer.Start();
+    }
+    void heightAdjust(bool saved){ClientSize=new Size(360,saved?116:92);}
+    protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
+  }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
     const int WM_HOTKEY=0x0312;
     const uint MOD_NOREPEAT=0x4000;
@@ -749,7 +815,7 @@ namespace KeySwitch21 {
     [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref Guid folder,uint flags,IntPtr token,out IntPtr path);
     readonly Dictionary<int,ShortcutRule> active=new Dictionary<int,ShortcutRule>();
     public string LastReport {get;private set;}
-    public int ActiveCount {get{return active.Count;}}
+    public int ActiveCount {get{return active.Count+screenshotCount;}}
     public int FailureCount {get;private set;}
     [StructLayout(LayoutKind.Sequential)] struct KeyboardInput {public ushort Vk,Scan;public uint Flags,Time;public UIntPtr Extra;}
     [StructLayout(LayoutKind.Sequential)] struct MouseInput {public int X,Y;public uint Data,Flags,Time;public UIntPtr Extra;}
@@ -759,9 +825,11 @@ namespace KeySwitch21 {
     }
     [StructLayout(LayoutKind.Sequential)] struct Input {public uint Type;public InputUnion Data;}
     [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] inputs,int size);
-    FunctionRowHook fnHook, probeHook;
+    FunctionRowHook fnHook, probeHook, screenshotHook;
+    int screenshotGeneration, screenshotCount;
+    public static int ScreenshotHookAction(uint key,uint mods,uint flags,bool clipboard,bool save){return FunctionRowHook.ScreenshotAction(key,mods,flags,clipboard,save);}
     [DllImport("user32.dll")] static extern int GetMessageTime();
-    public void FunctionHeartbeat(){if(fnHook!=null)fnHook.Beat();advancedHeartbeat=Stopwatch.GetTimestamp();}
+    public void FunctionHeartbeat(){if(fnHook!=null)fnHook.Beat();if(screenshotHook!=null)screenshotHook.Beat();advancedHeartbeat=Stopwatch.GetTimestamp();}
     CaptureBox probePlain, probeReturn;
     int probeGeneration;
     public bool StartFunctionProbe(CaptureBox plain,CaptureBox other){
@@ -1006,17 +1074,34 @@ namespace KeySwitch21 {
       if(invalid!=null){LastReport=invalid;return false;}
       int id=0x4B60;
       var bad=new List<string>();
+      bool pairSave=false,pairClipboard=false;
+      foreach(var r in rules){
+        if(r.Key==45&&r.Modifiers==8&&r.Action=="Save")pairSave=true;
+        if(r.Key==45&&r.Modifiers==0&&r.Action=="Clipboard")pairClipboard=true;
+      }
+      if(pairSave){
+        screenshotHook=new FunctionRowHook(new FunctionRowRule[0],Handle,screenshotGeneration,false,true,pairClipboard);
+        if(screenshotHook.StartOK()){screenshotCount=pairClipboard?2:1;screenshotHook.Beat();}
+        else {StopScreenshotPair();} // Native registration remains a best-effort fallback.
+      }
       foreach(var r in rules) {
+        if(screenshotHook!=null&&r.Key==45&&((r.Modifiers==8&&r.Action=="Save")||(pairClipboard&&r.Modifiers==0&&r.Action=="Clipboard")))continue;
         if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))active.Add(id,new ShortcutRule{Key=r.Key,Modifiers=r.Modifiers,Action=r.Action});
         else bad.Add(Describe(r.Key,r.Modifiers)+"（"+Marshal.GetLastWin32Error().ToString()+"）");
         id++;
       }
       FailureCount=bad.Count;
-      LastReport=bad.Count==0?("已啟用 "+active.Count+" 組快捷鍵"):"已啟用 "+active.Count+" 組；無法註冊："+String.Join("、",bad.ToArray());
+      LastReport=bad.Count==0?("已啟用 "+ActiveCount+" 組快捷鍵"):"已啟用 "+ActiveCount+" 組；無法註冊："+String.Join("、",bad.ToArray());
+      if(pairSave)LastReport+=screenshotHook!=null?"；Ins 截圖組合已啟用":"；Ins 專用辨識不可用，已改用一般熱鍵註冊";
       return bad.Count==0;
     }
+    void StopScreenshotPair(){
+      unchecked{screenshotGeneration++;}
+      if(screenshotHook!=null){screenshotHook.Dispose();screenshotHook=null;}
+      screenshotCount=0;
+    }
     public void Stop() {
-      StopFunctionRows();StopFunctionProbe();StopAdvanced();
+      StopScreenshotPair();StopFunctionRows();StopFunctionProbe();StopAdvanced();
       foreach(int id in active.Keys)UnregisterHotKey(Handle,id);
       active.Clear();
     }
@@ -1075,7 +1160,7 @@ namespace KeySwitch21 {
         case "Lock": if(!LockWorkStation())throw new InvalidOperationException("無法鎖定電腦。");break;
       }
     }
-    static string ScreenshotsFolder() {
+    public static string ScreenshotsFolder() {
       Guid folder=new Guid("B7BEDE81-DF94-4682-A7D8-57A52620B86F");
       IntPtr path=IntPtr.Zero;
       try {
@@ -1104,9 +1189,21 @@ namespace KeySwitch21 {
       }
       throw new IOException("無法建立唯一的截圖檔名。");
     }
+    static ScreenshotToast feedback;
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
+    static void HideCaptureFeedback(){
+      if(feedback!=null&&feedback.Visible){try{feedback.Dismiss();DwmFlush();}catch{}}
+    }
+    static void ShowCaptureFeedback(bool ok,bool save){
+      try{
+        if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
+        feedback.Present(ok,save,LastSavedPath,LastCaptureError);
+      }catch{} // Notification failure must never turn a successful capture into an error.
+    }
     public static bool Capture() { return CaptureCore(false); }
     public static bool SaveCapture() { return CaptureCore(true); }
     static bool CaptureCore(bool save) {
+      HideCaptureFeedback();
       LastCaptureError="";
       if(save)LastSavedPath=null;
       Bitmap image=null;
@@ -1130,15 +1227,25 @@ namespace KeySwitch21 {
         // Only a user-triggered action captures the screen. No network transfer.
         if(save) LastSavedPath=SavePng(image,ScreenshotsFolder());
         else Clipboard.SetImage(image);
+        ShowCaptureFeedback(true,save);
         return true;
       } catch(Exception e) {
         LastCaptureError=e.Message;
+        ShowCaptureFeedback(false,save);
         return false;
       } finally {
         if(image!=null)image.Dispose();
       }
     }
     protected override void WndProc(ref Message m) {
+      if(m.Msg==0x8043){
+        if(screenshotHook!=null&&m.LParam.ToInt32()==screenshotGeneration&&unchecked((uint)(Environment.TickCount-GetMessageTime()))<1500){
+          int action=m.WParam.ToInt32();
+          if(action==1)Capture();
+          else if(action==2)SaveCapture();
+        }
+        return;
+      }
       if(m.Msg==0x8042){
         if(probeHook!=null&&m.LParam.ToInt32()==probeGeneration){
           CaptureBox box=probePlain!=null&&probePlain.Focused?probePlain:probeReturn!=null&&probeReturn.Focused?probeReturn:null;
@@ -1176,7 +1283,7 @@ namespace KeySwitch21 {
       }
       base.WndProc(ref m);
     }
-    public void Dispose() { Stop();gestureTimer.Dispose();DestroyHandle(); }
+    public void Dispose() { Stop();gestureTimer.Dispose();if(feedback!=null){feedback.Dispose();feedback=null;}DestroyHandle(); }
   }
 }
 '@
@@ -1388,6 +1495,13 @@ $shotSave.Add_Click({
 $shotClose.Add_Click({$shotForm.DialogResult=[Windows.Forms.DialogResult]::Cancel})
 $bShot.Add_Click({Open-Shot})
 $mShot.Add_Click({Open-Shot})
+$mScreenshots.Add_Click({
+  try{
+    $folder=[KeySwitch21.HotkeyWindow]::ScreenshotsFolder()
+    [void][IO.Directory]::CreateDirectory($folder)
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"'+$folder+'"')
+  }catch{Notice "無法開啟截圖資料夾：$($_.Exception.Message)" 'Error'}
+})
 $mShotOff.Add_Click({
   try{$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
@@ -1696,6 +1810,7 @@ $vList=Studio-List $visualTab 18 387 808 118
 $vRemove=Studio-Button $visualTab (L '移除選取規則' 'Remove selected') 18 512 170 32
 $vEnabled=Studio-Check $visualTab (L '啟用一般快捷鍵' 'Enable ordinary shortcuts') 206 512 260
 $vFn=Studio-Button $visualTab (L 'Fn 反轉設定' 'Fn calibration') 646 512 180 32
+$vPair=Studio-Button $visualTab (L 'Ins 截圖組合' 'Ins capture pair') 474 512 164 32
 function Refresh-Visual{
   $vList.Items.Clear()
   $rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
@@ -1717,6 +1832,23 @@ function Validate-ProfileRules($normal,$fnrows,$advanced){
   $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnrows),[KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
   $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@($advanced),[KeySwitch21.ShortcutRule[]]@($normal),[KeySwitch21.FunctionRowRule[]]@($fnrows));if($issue){throw $issue}
 }
+function New-CapturePair($source){
+  $rest=@(Get-ShortcutRules $source | Where-Object {!($_.Key -eq 45 -and $_.Modifiers -in @(0,8))})
+  $copy=New-Object KeySwitch21.ShortcutRule;$copy.Key=45;$copy.Modifiers=0;$copy.Action='Clipboard'
+  $save=New-Object KeySwitch21.ShortcutRule;$save.Key=45;$save.Modifiers=8;$save.Action='Save'
+  @($rest)+@($copy,$save)
+}
+$vPair.Add_Click({
+  try{
+    $normal=@(Get-ShortcutRules $script:cfg.ShortcutRules)
+    $conflicts=@($normal | Where-Object {$_.Key -eq 45 -and (($_.Modifiers -eq 0 -and $_.Action -ne 'Clipboard') -or ($_.Modifiers -eq 8 -and $_.Action -ne 'Save'))})
+    if($conflicts.Count -gt 0 -and [Windows.Forms.MessageBox]::Show('要替換既有 Ins 或 Win + Ins 規則嗎？其餘規則會保留。','LAYR','YesNo','Question') -ne 'Yes'){return}
+    $next=@(New-CapturePair $normal)
+    Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+    $script:cfg.ShortcutRules=$next;$script:cfg.ShortcutsEnabled=$true
+    Save-Config;Refresh-Visual;$studioStatus.Text=(L '已設定 Ins 複製／Win + Ins 儲存；完成後生效。' 'Ins copies; Win + Ins saves. Close Studio to apply.')
+  }catch{$studioStatus.Text=$_.Exception.Message}
+})
 $vSave.Add_Click({
   try{
     if(!$vCapture.CapturedKey){throw 'Select or capture a key first.'}
@@ -1910,7 +2042,7 @@ $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
 $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
 $sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.5.2 Beta' 18 301 808 44
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.5.3 Beta' 18 301 808 44
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
 $sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -1921,7 +2053,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.5.2 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.5.3 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null
 function Start-ReleaseCheck{
@@ -1947,7 +2079,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.5.2'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.5.3'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })

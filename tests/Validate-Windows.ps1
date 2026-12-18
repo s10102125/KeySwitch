@@ -49,6 +49,20 @@ if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rul
 if(![KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@((Rule 45 0 'Unknown')))){throw 'Unknown action accepted'}
 if([KeySwitch21.HotkeyWindow]::Describe(45,8) -ne 'Win + Insert'){throw 'Shortcut description regression'}
 Write-Host 'Shortcut rule validation passed (no global hotkeys registered).'
+# Test dedicated Insert routing without installing a hook or invoking screenshot capture.
+if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$true,$true) -ne 1 -or
+   [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,0,$true,$true) -ne 2){throw 'Insert screenshot routing regression'}
+foreach($mods in @(1,2,4,3,9,10,12,15)){
+    if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,$mods,0,$true,$true) -ne 0){throw 'Other Insert combination intercepted'}
+}
+if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(65,8,0,$true,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,16,$true,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,2,$true,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,32,$true,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$false,$true) -ne 0 -or
+   [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,0,$true,$false) -ne 0){throw 'Screenshot routing safety gate regression'}
+Write-Host 'Exact Insert / Win+Insert routing passed (synthetic input, no hooks installed).'
+
 # Function-row calibration validation. No native keyboard hooks are installed by these tests.
 function FnRule([uint32]$key,[uint32]$returnKey,[string]$action){
     $r=New-Object KeySwitch21.FunctionRowRule
@@ -126,6 +140,12 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
     try{
       . ([scriptblock]::Create($section.Value))
       Refresh-Studio
+      $preset=@(New-CapturePair @(Rule 45 0 'Mute';Rule 45 8 'Clipboard';Rule 114 2 'Calculator'))
+      if($preset.Count -ne 3 -or @($preset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 0 -and $_.Action -eq 'Clipboard'}).Count -ne 1 -or @($preset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 8 -and $_.Action -eq 'Save'}).Count -ne 1 -or @($preset | Where-Object {$_.Key -eq 114 -and $_.Modifiers -eq 2 -and $_.Action -eq 'Calculator'}).Count -ne 1){throw 'Capture pair preset changed unrelated rules'}
+      if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]$preset)){throw 'Capture preset invalid'}
+      $toast=New-Object KeySwitch21.ScreenshotToast
+      try{if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}}finally{$toast.Dispose()}
+      Write-Host 'Screenshot preset and non-activating toast controls verified.'
       if($tabs.TabPages.Count -ne 4 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
       $defaultId=$script:cfg.ActiveProfile
       $profileTest=New-Profile 'Work' $true;$script:cfg.Profiles=@($script:cfg.Profiles)+@($profileTest)
