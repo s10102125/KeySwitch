@@ -175,7 +175,36 @@ $gestureTest=New-Object KeySwitch21.GestureState
 if($gestureTest.Tick('Hold',750,$true)){throw 'Released hold triggered'}
 $json='[{"tag_name":"v3.1.0-beta","draft":false},{"tag_name":"v3.5.0-beta","draft":false},{"tag_name":"v9.0.0","draft":true},{"tag_name":"nonsense","draft":false}]'
 if([KeySwitch21.ReleaseCheck]::ParseLatest($json) -ne 'v3.5.0-beta'){throw 'Update parser regression'}
-Write-Host 'Advanced rules, gesture timing, application scope and update parsing passed.'
+# Exact trusted update asset, digest, size; no download or executable launch.
+$digest=('a'*64)
+$asset=[pscustomobject]@{name='LAYR-Setup-v9.1.2-x64.exe';browser_download_url='https://github.com/s10102125/KeySwitch/releases/download/v9.1.2-beta/LAYR-Setup-v9.1.2-x64.exe';digest=('sha256:'+$digest);size=12345;state='uploaded'}
+$release=[pscustomobject]@{tag_name='v9.1.2-beta';draft=$false;assets=@($asset)}
+$releaseJson=@($release) | ConvertTo-Json -Depth 8 -Compress
+# Pipeline serialization collapses a singleton; force release-list JSON.
+$releaseJson='['+($release | ConvertTo-Json -Depth 8 -Compress)+']'
+$parsed=[KeySwitch21.ReleaseCheck]::ParseRelease($releaseJson)
+if($parsed.Version -ne $release.tag_name -or $parsed.DownloadUrl -ne $asset.browser_download_url -or $parsed.Sha256 -ne $digest -or $parsed.Size -ne 12345){throw 'Official update asset incorrectly rejected'}
+foreach($mode in @('url','digest','state','size','name')){
+    $bad=$releaseJson | ConvertFrom-Json
+    switch($mode){
+        'url' {$bad.assets[0].browser_download_url='https://example.invalid/Setup.exe'}
+        'digest' {$bad.assets[0].digest='sha256:bad'}
+        'state' {$bad.assets[0].state='new'}
+        'size' {$bad.assets[0].size=999999999}
+        'name' {$bad.assets[0].name='other.exe'}
+    }
+    $badJson='['+($bad | ConvertTo-Json -Depth 8 -Compress)+']'
+    if([KeySwitch21.ReleaseCheck]::ParseRelease($badJson).DownloadUrl){throw "Unsafe update asset accepted: $mode"}
+}
+$hashFile=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-update-test-'+[Guid]::NewGuid().ToString('N'))
+try{
+    [IO.File]::WriteAllBytes($hashFile,[byte[]]@(1,3,5,7))
+    $actual=(Get-FileHash -LiteralPath $hashFile -Algorithm SHA256).Hash
+    if(![KeySwitch21.ReleaseCheck]::VerifyFile($hashFile,4,$actual) -or [KeySwitch21.ReleaseCheck]::VerifyFile($hashFile,3,$actual) -or [KeySwitch21.ReleaseCheck]::VerifyFile($hashFile,4,$digest)){throw 'Download hash/size verifier regression'}
+    [IO.File]::WriteAllBytes($hashFile,[byte[]]@(1,3,5,8))
+    if([KeySwitch21.ReleaseCheck]::VerifyFile($hashFile,4,$actual)){throw 'Tampered file accepted'}
+}finally{Remove-Item -LiteralPath $hashFile -Force}
+Write-Host 'Advanced rules, gesture timing, application scope, update asset allowlist and local SHA-256 verification passed.' 
  
 # Build the actual Studio controls without running the application or installing any hook.
 # Isolate variables by executing in a child script scope.
@@ -189,7 +218,7 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
     $dir=[IO.Path]::GetTempPath();$fnPause=Join-Path $dir ('KeyRelay-test-'+[Guid]::NewGuid().ToString('N'))
     $baseColor=[Drawing.Color]::White;$surface=[Drawing.Color]::White;$ink=[Drawing.Color]::Black
     $script:shotHelper=$true;$script:probeReady=$false;$script:btAvailable=$false
-    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false;CaptureNotices=$true;ConnectionNotices=$true}
+    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false;CaptureNotices=$true;ConnectionNotices=$true;OnboardingSeen=$true}
     $script:shortcutActions=[ordered]@{'Screenshot'='Clipboard';'Save PNG'='Save'}
     function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile}}
     function Update-Shot{}
@@ -264,10 +293,29 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
         $backup=Backup-BeforeRestore $backupDir
         if((Get-FileHash -LiteralPath $backup).Hash -ne $hash -or (Get-FileHash -LiteralPath $original).Hash -ne $hash){throw 'Pre-restore backup modified original or copied incorrectly'}
       }finally{Remove-Item -LiteralPath $backupDir -Recurse -Force}
-      Write-Host 'Safe full-backup restore, rejected malformed backups, byte-exact pre-restore backup, focused key preview and privacy passed.'
+      $profilesTest=@([pscustomobject]@{Id='default';DeviceId=''},[pscustomobject]@{Id='usb';DeviceId='USB\VID_1111&PID_1111\A'},[pscustomobject]@{Id='bt';DeviceId='HID\VID_2222&PID_2222\B'})
+      $usb=[pscustomobject]@{InstanceId=$profilesTest[1].DeviceId;Kind='USB';Connected=$true}
+      $bt=[pscustomobject]@{InstanceId=$profilesTest[2].DeviceId;Kind='Bluetooth';Connected=$true}
+      $btDown=[pscustomobject]@{InstanceId=$profilesTest[2].DeviceId;Kind='Bluetooth';Connected=$false}
+      if((Resolve-ProfileRoute $profilesTest @($usb) 'default' $true).Id -ne 'usb' -or (Resolve-ProfileRoute $profilesTest @($bt) 'default' $true).Id -ne 'bt' -or (Resolve-ProfileRoute $profilesTest @() 'default' $true).Id -ne 'default'){throw 'Profile routing single or fallback regression'}
+      if((Resolve-ProfileRoute $profilesTest @($usb,$bt) 'default' $true).State -ne 'Ambiguous' -or (Resolve-ProfileRoute $profilesTest @($usb,$usb) 'default' $true).State -ne 'Ambiguous' -or (Resolve-ProfileRoute $profilesTest @($usb,$btDown) 'default' $false).State -ne 'Unknown'){throw 'Ambiguous or stale device route accepted'}
+      $script:cfg.AutoProfile=$true;$script:profileGate=$true;$script:profileConfirmedId=$script:cfg.ActiveProfile;$script:profileProofAt=[DateTime]::UtcNow;$script:profileBluetooth=$false
+      if(!(Test-ProfileGate)){throw 'Fresh auto-profile gate rejected'}
+      $script:profileProofAt=[DateTime]::UtcNow.AddSeconds(-4)
+      if(Test-ProfileGate){throw 'Stale profile gate accepted'}
+      $script:cfg.AutoProfile=$false
+      if(!(Test-ProfileGate)){throw 'Manual profile gate incorrectly blocked'}
+      $guide=New-GettingStartedDialog
+      try{
+        $actions=@($guide.Controls | Where-Object {$_.Tag} | ForEach-Object {$_.Tag})
+        if($actions.Count -ne 5 -or 'Clipboard' -notin $actions -or 'Snip' -notin $actions -or 'HP' -notin $actions -or 'Later' -notin $actions){throw 'Getting-started options missing'}
+      }finally{$guide.Dispose()}
+      Write-Host 'Getting-started dialog, multi-device routing, stale/ambiguous pause and manual profile gates passed.'
+      Write-Host 'Safe full-backup restore, rejected malformed backups, byte-exact pre-restore backup, focused key preview and privacy passed.' 
       Write-Host 'Studio controls, legacy migration, profile cloning/isolation and diagnostics passed (no hooks or app launches).'
     }finally{
       if($profileTimer){$profileTimer.Stop();$profileTimer.Dispose()}
+      if($pDeviceTimer){$pDeviceTimer.Stop();$pDeviceTimer.Dispose()}
       if($releaseTimer){$releaseTimer.Stop();$releaseTimer.Dispose()}
       if($studio){$studio.Dispose()};$f.Dispose();$menu.Dispose();$bStudio.Dispose();$in.Dispose();$ex.Dispose()
       $script:shotHelper=$null
@@ -283,6 +331,9 @@ $other = [Guid]::NewGuid()
 $clock = [Diagnostics.Stopwatch]::GetTimestamp()
 [void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),$clock)
 if (![KeySwitch22.DeviceProbe]::BluetoothConnected($container) -or [KeySwitch22.DeviceProbe]::BluetoothConnected($other)) { throw 'Bluetooth identity gate failed' }
+if(![KeySwitch22.DeviceProbe]::BluetoothStatusFresh()){throw 'Fresh Bluetooth query not recognized'}
+[void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),[Diagnostics.Stopwatch]::GetTimestamp(),$false)
+if([KeySwitch22.DeviceProbe]::BluetoothStatusFresh() -or ![KeySwitch22.DeviceProbe]::BluetoothConnected($container)){throw 'Partial Bluetooth scan unsafe or lost positive proof'}
 [void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),($clock-4*[Diagnostics.Stopwatch]::Frequency))
 if ([KeySwitch22.DeviceProbe]::BluetoothConnected($container)) { throw 'Stale Bluetooth status accepted' }
 [void][KeySwitch22.DeviceProbe]::PublishBluetooth([Guid[]]@($container),([Diagnostics.Stopwatch]::GetTimestamp()))

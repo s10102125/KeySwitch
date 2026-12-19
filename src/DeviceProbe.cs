@@ -30,19 +30,29 @@ namespace KeySwitch22
         static readonly object BluetoothLock = new object();
         static HashSet<Guid> bluetooth = new HashSet<Guid>();
         static long bluetoothObserved = -1;
+        static bool bluetoothComplete;
         static readonly Guid SystemContainer = new Guid("00000000-0000-0000-FFFF-FFFFFFFFFFFF");
         public static bool ValidContainer(Guid id) { return id!=Guid.Empty && id!=SystemContainer; }
-        public static bool PublishBluetooth(Guid[] connected,long observed)
+        public static bool PublishBluetooth(Guid[] connected,long observed) { return PublishBluetooth(connected,observed,true); }
+        public static bool PublishBluetooth(Guid[] connected,long observed,bool complete)
         {
             lock(BluetoothLock) {
                 long now=Stopwatch.GetTimestamp();
                 var next=new HashSet<Guid>();
                 if(observed>=0 && observed<=now && now-observed<=Stopwatch.Frequency*3L && connected!=null)
                     foreach(Guid id in connected)if(ValidContainer(id))next.Add(id);
-                bool changed=!bluetooth.SetEquals(next);
+                bool changed=!bluetooth.SetEquals(next)||bluetoothComplete!=complete;
+                bluetoothComplete=complete;
                 bluetooth=next;
                 bluetoothObserved=(observed>=0 && observed<=now)?observed:-1;
                 return changed;
+            }
+        }
+        public static bool BluetoothStatusFresh()
+        {
+            lock(BluetoothLock) {
+                long now=Stopwatch.GetTimestamp();
+                return bluetoothComplete && bluetoothObserved>=0 && now>=bluetoothObserved && now-bluetoothObserved<=Stopwatch.Frequency*3L;
             }
         }
         public static bool BluetoothConnected(Guid id)

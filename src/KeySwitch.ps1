@@ -250,6 +250,7 @@ $uiMutex=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
 try{$uiHeld=$uiMutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$uiHeld=$true}
 if(!$uiHeld){exit}
 $script:token=[Guid]::NewGuid().ToString('N')
+$script:firstLaunch=!(Test-Path -LiteralPath $config)
 $script:cfg=Read-Json $config
 if(!$script:cfg){$script:cfg=[pscustomobject]@{Internal='';External='';Armed=$false;Startup=$false}}
 foreach($property in (@{ShotKey=0;ShotOnlyUSB=$false;ShotReceiver=''}).GetEnumerator()){
@@ -266,7 +267,7 @@ if(!$script:cfg.PSObject.Properties['ShortcutRules']){
 if(!$script:cfg.PSObject.Properties['FunctionRows']){$script:cfg | Add-Member -NotePropertyName FunctionRows -NotePropertyValue @()}
 if(!$script:cfg.PSObject.Properties['FunctionRowsEnabled']){$script:cfg | Add-Member -NotePropertyName FunctionRowsEnabled -NotePropertyValue $false}
 if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Member -NotePropertyName ShortcutsEnabled -NotePropertyValue $true}
-foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true}).GetEnumerator()){
+foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;OnboardingSeen=(!$script:firstLaunch)}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
 if(Test-Path -LiteralPath $fnPause){
@@ -283,7 +284,7 @@ $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.7.0 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.0 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -330,7 +331,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.7.0 Beta' 627 26 125 26
+$ver=Label '3.8.0 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -362,7 +363,8 @@ $bFn=Button '功能列設定' 488 447 128 42
 $bHide=Button '縮小至系統匣' 626 447 130 42
 Style-Button $bArm $true
 $bStop.ForeColor=if($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
-$bStudio=Button '鍵盤工作室 / Keyboard Studio' 24 500 732 36
+$bStudio=Button '鍵盤工作室 / Keyboard Studio' 24 500 544 36
+$bGuide=Button '首次使用引導' 578 500 178 36
 $footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證' 24 550 732 24
 $footer.ForeColor=$muted
 
@@ -370,9 +372,11 @@ $tip=New-Object Windows.Forms.NotifyIcon
 if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='LAYR 鍵盤管理';$tip.Visible=$true
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $mOpen=$menu.Items.Add('開啟設定')
+$mGuide=$menu.Items.Add('首次使用引導')
 $mShot=$menu.Items.Add('快捷鍵管理')
 $mScreenshots=$menu.Items.Add('開啟截圖資料夾')
 $mStudio=$menu.Items.Add('Keyboard Studio')
+$mProfiles=$menu.Items.Add('切換設定檔')
 $mFn=$menu.Items.Add('功能列設定')
 $mFnOff=$menu.Items.Add('暫停功能列反轉')
 $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
@@ -743,6 +747,10 @@ namespace KeySwitch21 {
   public sealed class ReleaseCheckResult {
     public string Version {get;set;}
     public string Error {get;set;}
+    public string DownloadUrl {get;set;}
+    public string FileName {get;set;}
+    public string Sha256 {get;set;}
+    public long Size {get;set;}
   }
   public static class ReleaseCheck {
     public static string ParseLatest(string json) {
@@ -761,6 +769,39 @@ namespace KeySwitch21 {
       }
       return tag;
     }
+    // Exact repository, tag, asset name and SHA-256 must agree. Never execute a downloaded asset.
+    public static ReleaseCheckResult ParseRelease(string json) {
+      string tag=ParseLatest(json);
+      var result=new ReleaseCheckResult{Version=tag};
+      if(tag==null)return result;
+      string name="LAYR-Setup-v"+tag.Substring(1).Replace("-beta","")+"-x64.exe";
+      string canonical="https://github.com/s10102125/KeySwitch/releases/download/"+tag+"/"+name;
+      var parser=new System.Web.Script.Serialization.JavaScriptSerializer();parser.MaxJsonLength=1048576;
+      foreach(object item in (object[])parser.DeserializeObject(json)){
+        var row=item as Dictionary<string,object>;object tagValue,assets,draft;
+        if(row==null||!row.TryGetValue("tag_name",out tagValue)||!String.Equals(tagValue as string,tag,StringComparison.Ordinal)||!row.TryGetValue("draft",out draft)||!(draft is bool)||(bool)draft||!row.TryGetValue("assets",out assets))continue;
+        var list=assets as object[];if(list==null)continue;
+        foreach(object asset in list){
+          var a=asset as Dictionary<string,object>;object n,u,d,size,state;
+          if(a==null||!a.TryGetValue("name",out n)||!String.Equals(n as string,name,StringComparison.Ordinal)||!a.TryGetValue("browser_download_url",out u)||!String.Equals(u as string,canonical,StringComparison.Ordinal)||!a.TryGetValue("digest",out d)||!a.TryGetValue("size",out size)||!a.TryGetValue("state",out state)||!String.Equals(state as string,"uploaded",StringComparison.Ordinal))continue;
+          string digest=d as string;long length;
+          if(digest==null||!System.Text.RegularExpressions.Regex.IsMatch(digest,@"^sha256:[a-fA-F0-9]{64}$")||!Int64.TryParse(Convert.ToString(size,System.Globalization.CultureInfo.InvariantCulture),out length)||length<1||length>32*1024*1024)continue;
+          if(result.DownloadUrl!=null)throw new InvalidDataException("Duplicate setup asset.");
+          result.DownloadUrl=canonical;result.FileName=name;result.Sha256=digest.Substring(7).ToLowerInvariant();result.Size=length;
+        }
+      }
+      return result;
+    }
+    public static bool VerifyFile(string path,long size,string digest) {
+      if(size<1||size>32*1024*1024||String.IsNullOrEmpty(digest)||!System.Text.RegularExpressions.Regex.IsMatch(digest,@"^[a-fA-F0-9]{64}$"))return false;
+      using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+        if(stream.Length!=size)return false;
+        using(var hash=System.Security.Cryptography.SHA256.Create()){
+          string actual=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","");
+          return String.Equals(actual,digest,StringComparison.OrdinalIgnoreCase);
+        }
+      }
+    }
     public static System.Threading.Tasks.Task<ReleaseCheckResult> Start() {
       return System.Threading.Tasks.Task.Factory.StartNew(delegate {
         try{
@@ -769,7 +810,7 @@ namespace KeySwitch21 {
           using(var response=request.GetResponse())using(var stream=response.GetResponseStream())using(var reader=new StreamReader(stream)){
             char[] buffer=new char[4096];var output=new System.Text.StringBuilder();int n;
             while((n=reader.Read(buffer,0,buffer.Length))>0){output.Append(buffer,0,n);if(output.Length>1048576)throw new IOException("Response too large.");}
-            return new ReleaseCheckResult{Version=ParseLatest(output.ToString())};
+            return ParseRelease(output.ToString());
           }
         }catch(Exception e){return new ReleaseCheckResult{Error=e.GetType().Name};}
       });
@@ -1452,6 +1493,11 @@ function Update-Shot([switch]$Force){
       return
     }
     if($script:shortcutEditing){return}
+    if($script:cfg.AutoProfile -and !(Test-ProfileGate)){
+      if($script:shotWanted -ne 3){$script:shotHelper.Stop();$script:shotWanted=3}
+      $shotStatus.Text='自動設定檔等待唯一、安全且最新的裝置確認；快捷鍵暫停。'
+      return
+    }
     [KeySwitch21.ShortcutRule[]]$rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
     if(!$script:cfg.ShortcutsEnabled){[KeySwitch21.ShortcutRule[]]$rules=@()}
     [KeySwitch21.FunctionRowRule[]]$fnRules=@()
@@ -1964,7 +2010,7 @@ function Convert-RestoreSettings($data,$current){
   $active=@($profiles | Where-Object {$_.Id -eq $data.ActiveProfile})[0]
   if($active.DeviceId){$active.ShotReceiver=$active.DeviceId}
   # Keep this PC's current hardware selection, login scheduling and safety state.
-  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;Startup=[bool]$current.Startup;Armed=$false;AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true}
+  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;Startup=[bool]$current.Startup;Armed=$false;AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;OnboardingSeen=$true}
   if($data.Theme -in @('System','Light','Dark')){$result.Theme=[string]$data.Theme}
   if($data.Language -in @('zh-TW','en-US')){$result.Language=[string]$data.Language}
   foreach($key in @('AutoUpdate','CaptureNotices','ConnectionNotices')){if($data.$key -is [bool]){$result.$key=$data.$key}}
@@ -2055,24 +2101,63 @@ $vFn.Add_Click({
 })
 # Profiles
 $null=Studio-Label $profileTab (L '鍵盤設定檔' 'Keyboard profiles') 18 18 790 34
-$pList=Studio-List $profileTab 18 62 808 216
+$pList=Studio-List $profileTab 18 62 808 153
+$pDevice=Studio-Combo $profileTab 18 226 576 @()
+$pDevice.DisplayMember='Display';$pDevice.DropDownWidth=1000
+$pScan=Studio-Button $profileTab (L '掃描已連線鍵盤' 'Scan connected keyboards') 606 225 220 32
+$pDeviceStatus=Studio-Label $profileTab (L '選擇已連線 USB／藍牙裝置，再綁定至設定檔。' 'Select a connected USB/Bluetooth device to bind.') 18 263 808 24
 $null=Studio-Label $profileTab (L '新設定檔名稱' 'New profile name') 18 290 800 23
 $pName=Studio-Text $profileTab 18 318 405 30
 $pNew=Studio-Button $profileTab (L '新增空白' 'New blank') 435 316 185 34
 $pClone=Studio-Button $profileTab (L '複製目前' 'Clone active') 632 316 194 34
 $pUse=Studio-Button $profileTab (L '切換選取' 'Activate') 18 364 185 34
-$pBind=Studio-Button $profileTab (L '綁定主畫面外接鍵盤' 'Bind selected device') 215 364 239 34
+$pBind=Studio-Button $profileTab (L '綁定選取的鍵盤' 'Bind selected device') 215 364 239 34
 $pUnbind=Studio-Button $profileTab (L '解除綁定' 'Unbind') 466 364 168 34
 $pDelete=Studio-Button $profileTab (L '刪除設定檔' 'Delete profile') 646 364 180 34
 $pImport=Studio-Button $profileTab (L '匯入 JSON' 'Import JSON') 18 411 185 34
 $pExport=Studio-Button $profileTab (L '匯出目前 JSON' 'Export active JSON') 215 411 239 34
-$pAuto=Studio-Check $profileTab (L '依已連線的 USB／藍牙鍵盤自動切換（未匹配回 Default）' 'Auto switch by connected device (fallback: Default)') 18 461 808
-$null=Studio-Label $profileTab (L '設定檔切換只變更快捷鍵，不會啟用筆電輸入屏蔽。匯入不含裝置身分與啟用狀態。' 'Profiles change shortcuts only. Imports exclude device identities and are disabled by default.') 18 501 808 48
+$pAuto=Studio-Check $profileTab (L '依鍵盤自動切換（無匹配回 Default，多把匹配時暫停）' 'Auto-switch: one match; fallback Default; multiple matches pause') 18 461 808
+$null=Studio-Label $profileTab (L '設定檔只變更全域快捷鍵，不區分哪把鍵盤的按鍵；不會啟用 HP 屏蔽。多把已綁定鍵盤同時連線時暫停，自行切換可退出自動模式。' 'Profiles change global shortcuts, not per-device input; never arm HP blocking. Multiple matches pause; manual selection exits auto mode.') 18 501 808 48
+# Resolve all relevant endpoints by exact instance ID, never by friendly name.
+function Resolve-ProfileRoute($profiles,$devices,[string]$defaultId,[bool]$bluetoothFresh){
+  $bound=@($profiles | Where-Object {$_.DeviceId})
+  if(@($profiles | Where-Object {$_.Id -eq $defaultId}).Count -ne 1){return [pscustomobject]@{State='Unknown';Id='';Bluetooth=$false}}
+  $matches=@()
+  foreach($p in $bound){
+    if(!(Safe-Id $p.DeviceId)){return [pscustomobject]@{State='Unknown';Id='';Bluetooth=$false}}
+    $exact=@($devices | Where-Object {$_.InstanceId -eq $p.DeviceId -and $_.Kind -in @('USB','Bluetooth')})
+    if($exact.Count -gt 1){return [pscustomobject]@{State='Ambiguous';Id='';Bluetooth=$false}}
+    if($exact.Count -eq 1){
+      if($exact[0].Kind -eq 'Bluetooth' -and !$bluetoothFresh){return [pscustomobject]@{State='Unknown';Id='';Bluetooth=$true}}
+      if($exact[0].Connected){$matches+= [pscustomobject]@{Id=$p.Id;Bluetooth=($exact[0].Kind -eq 'Bluetooth')}}
+    }
+  }
+  if($matches.Count -gt 1){return [pscustomobject]@{State='Ambiguous';Id='';Bluetooth=$false}}
+  if($matches.Count -eq 1){return [pscustomobject]@{State='Bound';Id=$matches[0].Id;Bluetooth=$matches[0].Bluetooth}}
+  return [pscustomobject]@{State='Default';Id=$defaultId;Bluetooth=$false}
+}
+function Test-ProfileGate{
+  if(!$script:cfg.AutoProfile){return $true}
+  $age=([DateTime]::UtcNow-$script:profileProofAt).TotalMilliseconds
+  if(!$script:profileGate -or $script:profileConfirmedId -ne $script:cfg.ActiveProfile -or $age -lt 0 -or $age -gt 3000 -or ($script:profileBluetooth -and ![KeySwitch22.DeviceProbe]::BluetoothStatusFresh())){
+    $script:profileGate=$false
+    if($age -lt 0 -or $age -gt 3000){$script:profileCandidate=''}
+    return $false
+  }
+  return $true
+}
+function Invalidate-ProfileRoute{
+  $script:profileRevision++;$script:profileGate=$false;$script:profileCandidate='';$script:profileProofAt=[DateTime]::MinValue
+  $script:profileLast=[DateTime]::MinValue
+}
 function Refresh-Profiles{
   $pList.Items.Clear()
   foreach($p in @($script:cfg.Profiles)){
     $mark=if($p.Id -eq $script:cfg.ActiveProfile){'● '}else{'○ '}
-    $bound=if($p.DeviceId){'  ·  '+(L '已綁定' 'Bound')}else{''}
+    $bound=if($p.DeviceId){
+      $live=@($pDevice.Items | Where-Object {$_.Id -eq $p.DeviceId})
+      if($live.Count -eq 1){'  ·  '+$live[0].Display}else{'  ·  '+(L '已綁定（尚未確認連線）' 'Bound (not verified connected)')}
+    }else{''}
     [void]$pList.Items.Add($mark+$p.Name+$bound)
     if($p.Id -eq $script:cfg.ActiveProfile){$pList.SelectedIndex=$pList.Items.Count-1}
   }
@@ -2088,28 +2173,60 @@ $pBind.Add_Click({
   try{
     $p=Selected-Profile
     if($p.Id -eq $script:cfg.DefaultProfile){throw 'Default is the unbound fallback. Create another profile first.'}
-    if(!$ex.SelectedItem -or $ex.SelectedItem.Kind -notin @('USB','Bluetooth') -or !(Safe-Id $ex.SelectedItem.Id)){throw 'Scan/select a USB or Bluetooth keyboard in the main window first.'}
-    $id=$ex.SelectedItem.Id
+    $choice=$pDevice.SelectedItem
+    if(!$choice -or $choice.Kind -notin @('USB','Bluetooth') -or !(Safe-Id $choice.Id) -or ((Get-Date)-$script:profileDeviceChecked).TotalSeconds -gt 15 -or ((Get-Date)-$script:profileDeviceChecked).TotalSeconds -lt 0){throw '請重新掃描並選擇已連線的 USB／藍牙鍵盤。'}
+    if($choice.Kind -eq 'Bluetooth' -and ![KeySwitch22.DeviceProbe]::BluetoothConnected($choice.ContainerId)){throw '藍牙連線已無法確認，請重新掃描。'}
+    $id=$choice.Id
     if(@($script:cfg.Profiles | Where-Object {$_.Id -ne $p.Id -and $_.DeviceId -eq $id}).Count){throw 'This device is already assigned.'}
     $p.DeviceId=$id;$p.ShotReceiver=$id;$p.ShotOnlyUSB=$true
     if($p.Id -eq $script:cfg.ActiveProfile){$script:cfg.ShotReceiver=$id;$script:cfg.ShotOnlyUSB=$true}
-    Save-Config;Refresh-Profiles
+    Invalidate-ProfileRoute;Save-Config;Refresh-Profiles
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
 $pUnbind.Add_Click({
-  try{$p=Selected-Profile;$p.DeviceId='';$p.ShotReceiver='';$p.ShotOnlyUSB=$false;if($p.Id -eq $script:cfg.ActiveProfile){$script:cfg.ShotReceiver='';$script:cfg.ShotOnlyUSB=$false};Save-Config;Refresh-Profiles}catch{$studioStatus.Text=$_.Exception.Message}
+  try{Invalidate-ProfileRoute;$p=Selected-Profile;$p.DeviceId='';$p.ShotReceiver='';$p.ShotOnlyUSB=$false;if($p.Id -eq $script:cfg.ActiveProfile){$script:cfg.ShotReceiver='';$script:cfg.ShotOnlyUSB=$false};Save-Config;Refresh-Profiles}catch{$studioStatus.Text=$_.Exception.Message}
 })
 $pDelete.Add_Click({
   try{
     $p=Selected-Profile;if($p.Id -eq $script:cfg.DefaultProfile){throw 'Default profile cannot be deleted.'}
     if([Windows.Forms.MessageBox]::Show((L '刪除此設定檔？' 'Delete this profile?'),'LAYR','YesNo','Question') -ne 'Yes'){return}
     if($p.Id -eq $script:cfg.ActiveProfile){Switch-Profile $script:cfg.DefaultProfile}
-    $script:cfg.Profiles=@($script:cfg.Profiles | Where-Object {$_.Id -ne $p.Id});Save-Config;Refresh-Studio
+    $script:cfg.Profiles=@($script:cfg.Profiles | Where-Object {$_.Id -ne $p.Id});Invalidate-ProfileRoute;Save-Config;Refresh-Studio
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
 $pAuto.Add_Click({
+  Invalidate-ProfileRoute
   try{if($pAuto.Checked -and @($script:cfg.Profiles | Where-Object {$_.DeviceId}).Count -eq 0){$pAuto.Checked=$false;throw 'Bind at least one non-default profile first.'};if($pAuto.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force};$script:cfg.AutoProfile=$pAuto.Checked;Save-Config}catch{$studioStatus.Text=$_.Exception.Message}
 })
+$script:profileDeviceTask=$null;$script:profileDeviceStarted=[DateTime]::MinValue;$script:profileDeviceChecked=[DateTime]::MinValue
+$pDeviceTimer=New-Object Windows.Forms.Timer;$pDeviceTimer.Interval=200
+$pScan.Add_Click({
+  if(!$script:probeReady -or $script:profileDeviceTask){return}
+  $pDevice.Items.Clear();$pDeviceStatus.Text='正在掃描已連線鍵盤…';$pScan.Enabled=$false
+  $script:profileDeviceStarted=Get-Date;$script:profileDeviceRevision=$script:profileRevision
+  try{$script:profileDeviceTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()}catch{$pScan.Enabled=$true;$pDeviceStatus.Text=$_.Exception.Message}
+})
+$pDeviceTimer.Add_Tick({
+  if(!$script:profileDeviceTask){return}
+  $age=((Get-Date)-$script:profileDeviceStarted).TotalMilliseconds
+  if(!$script:profileDeviceTask.IsCompleted){
+    if($age -gt 3000){$pDeviceStatus.Text='掃描逾時；等待背景掃描結束後可重試。'}
+    return
+  }
+  $task=$script:profileDeviceTask;$script:profileDeviceTask=$null;$pScan.Enabled=$true
+  try{
+    $pDevice.Items.Clear()
+    if($age -lt 0 -or $age -gt 3000 -or $script:profileDeviceRevision -ne $script:profileRevision){throw '掃描過期或裝置已變更，請重試。'}
+    foreach($d in @($task.Result | Where-Object {$_.Kind -in @('USB','Bluetooth') -and $_.Connected -and (Safe-Id $_.InstanceId)})){
+      [void]$pDevice.Items.Add([pscustomobject]@{Id=$d.InstanceId;Kind=$d.Kind;ContainerId=$d.ContainerId;Display=("[$($d.Kind)] $($d.FriendlyName) · $($d.InstanceId)")})
+    }
+    $script:profileDeviceChecked=Get-Date
+    if($pDevice.Items.Count -eq 1){$pDevice.SelectedIndex=0}
+    $pDeviceStatus.Text="已找到 $($pDevice.Items.Count) 個鍵盤介面；選擇後綁定。"
+    Refresh-Profiles
+  }catch{$pDeviceStatus.Text=$_.Exception.Message}
+})
+$pDeviceTimer.Start()
 $pExport.Add_Click({
   $dlg=New-Object Windows.Forms.SaveFileDialog;$dlg.Filter='JSON (*.json)|*.json';$dlg.FileName='LAYR-profile.json'
   try{
@@ -2239,8 +2356,10 @@ $null=Studio-Label $settingsTab (L '失敗及安全警告仍會顯示。' 'Failu
 $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 231 808 28
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 261 808
 $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 190 33
-$sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 296 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.7.0 Beta' 18 335 808 28
+$sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
+$sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
+$sVerify.Enabled=$false
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.0 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 99 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2251,17 +2370,36 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.7.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.8.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
-$script:updateTask=$null
+$script:updateTask=$null;$script:availableRelease=$null
 function Start-ReleaseCheck{
   if($script:updateTask){return}
   if(!$script:shotHelper){$sUpdateStatus.Text='Update component unavailable.';return}
+  $script:availableRelease=$null;$sVerify.Enabled=$false
   $sUpdateStatus.Text=(L '正在檢查更新…' 'Checking for updates…');$sCheck.Enabled=$false
   $script:updateTask=[KeySwitch21.ReleaseCheck]::Start()
 }
 $sCheck.Add_Click({Start-ReleaseCheck})
-$sOpen.Add_Click({Start-Process 'https://s10102125.github.io/KeySwitch/'})
+$sOpen.Add_Click({
+  try{
+    if($script:availableRelease -and $script:availableRelease.DownloadUrl){
+      Start-Process $script:availableRelease.DownloadUrl
+      $sUpdateStatus.Text='已請求瀏覽器下載；完成後可核對 SHA-256，再恢復並離開 LAYR 後手動安裝。'
+    }else{Start-Process 'https://s10102125.github.io/KeySwitch/'}
+  }catch{$sUpdateStatus.Text=$_.Exception.Message}
+})
+$sVerify.Add_Click({
+  if(!$script:availableRelease -or !$script:availableRelease.Sha256){return}
+  $dlg=New-Object Windows.Forms.OpenFileDialog;$dlg.Filter='LAYR Setup (*.exe)|*.exe';$dlg.FileName=$script:availableRelease.FileName
+  try{
+    if($dlg.ShowDialog($studio) -ne 'OK'){return}
+    if([KeySwitch21.ReleaseCheck]::VerifyFile($dlg.FileName,$script:availableRelease.Size,$script:availableRelease.Sha256)){
+      $sUpdateStatus.Text='檔案大小與 SHA-256 相符。先恢復並離開，再手動執行安裝。'
+      Notice '下載檔與 GitHub Release 的 SHA-256 相符。這不代表程式碼具有數位簽章。請先恢復並離開 LAYR，再手動安裝。'
+    }else{$sUpdateStatus.Text='SHA-256 或大小不符，請勿執行；請重新下載。';Notice '檔案驗證失敗，請勿安裝。' 'Warning'}
+  }catch{$sUpdateStatus.Text=$_.Exception.Message}finally{$dlg.Dispose()}
+})
 $sHelp.Add_Click({Start-Process 'https://github.com/s10102125/KeySwitch/issues'})
 $sRefresh.Add_Click({Refresh-Diagnostics})
 $sCopy.Add_Click({if($sDiag.Text){[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製診斷。' 'Diagnostics copied.')}})
@@ -2277,7 +2415,11 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.7.0'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.8.0'){
+      $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
+      $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
+      $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
+    }
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })
@@ -2291,38 +2433,72 @@ function Refresh-Studio{
 }
 function Open-Studio{
   if(!$script:shotHelper){State 'Keyboard Studio unavailable; reinstall.';return}
-  $script:shortcutEditing=$true;$script:shotHelper.Stop()
+  Invalidate-ProfileRoute;$script:shortcutEditing=$true;$script:shotHelper.Stop()
   try{Refresh-Studio;$studio.DialogResult=[Windows.Forms.DialogResult]::None;[void]$studio.ShowDialog($f)}
   finally{$script:shortcutEditing=$false;Update-Shot -Force;State $shotStatus.Text}
 }
 $bStudio.Add_Click({Open-Studio});$mStudio.Add_Click({Open-Studio})
+function New-GettingStartedDialog{
+  $guide=New-Object Windows.Forms.Form
+  $guide.Text='LAYR | '+(L '首次使用引導' 'Getting started');$guide.ClientSize=New-Object Drawing.Size(640,410);$guide.StartPosition='CenterParent';$guide.Font=$f.Font;$guide.BackColor=$baseColor;$guide.ForeColor=$ink;$guide.FormBorderStyle='FixedDialog';$guide.MaximizeBox=$false;$guide.MinimizeBox=$false
+  $null=Studio-Label $guide (L '你想用 LAYR 做什麼？' 'What would you like to do?') 20 18 600 34
+  $null=Studio-Label $guide (L '一般快捷鍵不需要任何第三方驅動，可在所有 Windows 11 x64 電腦試用。' 'Shortcuts do not require a third-party driver. Try on Windows 11 x64.') 20 56 600 40
+  $gCopy=Studio-Button $guide (L 'Ins 全螢幕複製 / Win + Ins 儲存' 'Ins copies / Win+Ins saves') 20 103 600 38
+  $gSnip=Studio-Button $guide (L 'Ins 原生剪取工具 / Win + Ins 儲存' 'Ins opens Snipping Tool / Win+Ins saves') 20 151 600 38
+  $gStudio=Studio-Button $guide (L '建立其他快捷鍵與多鍵盤設定檔' 'Create shortcuts and keyboard profiles') 20 199 600 38
+  $gHp=Studio-Button $guide (L 'HP Victus 15 專用：內建鍵盤屏蔽引導' 'HP Victus 15: internal keyboard setup') 20 247 600 38
+  $null=Studio-Label $guide (L 'HP 屏蔽需要另外安裝選用驅動，僅限已確認的 HPQ8001；此引導不會安裝驅動、停用鍵盤或自動啟用屏蔽。' 'HP blocking requires an optional driver and confirmed HPQ8001. This guide never installs drivers or arms blocking.') 20 296 600 59
+  $gLater=Studio-Button $guide (L '稍後再設定' 'Set up later') 440 363 180 32
+  $gCopy.Tag='Clipboard';$gSnip.Tag='Snip';$gStudio.Tag='Studio';$gHp.Tag='HP';$gLater.Tag='Later'
+  foreach($button in @($gCopy,$gSnip,$gStudio,$gHp,$gLater)){$button.Add_Click({param($sender,$e) $owner=$sender.FindForm();$owner.Tag=$sender.Tag;$owner.Close()})}
+  return $guide
+}
+function Open-GettingStarted{
+  $guide=New-GettingStartedDialog
+  try{
+    [void]$guide.ShowDialog($f)
+    $selection=[string]$guide.Tag
+  }finally{$guide.Dispose()}
+  if(!$selection){return}
+  $script:cfg.OnboardingSeen=$true;Save-Config
+  if($selection -in @('Clipboard','Snip')){
+    if(!$script:shotHelper){State '快捷鍵元件不可用。';return}
+    if([Windows.Forms.MessageBox]::Show('要將所選截圖組合套用至目前設定檔？其他快捷鍵會保留；不會啟用 HP 屏蔽。','LAYR','YesNo','Question') -eq 'Yes'){
+      Apply-CapturePair $selection;Update-Shot -Force;State $studioStatus.Text
+    }
+  }elseif($selection -eq 'Studio'){Open-Studio}
+  elseif($selection -eq 'HP'){
+    Notice '請保留可用滑鼠或觸控板，先用主畫面依序斷開後掃描、連接後掃描並測試外接鍵盤。僅 HPQ8001 內建鍵盤可試用屏蔽；先閱讀官方說明，再手動決定是否安裝選用驅動及啟用。'
+    Show-Window
+  }
+}
+
 # Auto profile selection uses the same read-only, async device snapshot and Bluetooth live proof.
 $script:profileTask=$null;$script:profileStarted=[DateTime]::MinValue;$script:profileLast=[DateTime]::MinValue
-$profileTimer=New-Object Windows.Forms.Timer;$profileTimer.Interval=500
+$script:profileRevision=0;$script:profileTaskRevision=-1;$script:profileGate=$false;$script:profileCandidate='';$script:profileConfirmedId='';$script:profileProofAt=[DateTime]::MinValue;$script:profileBluetooth=$false
+$profileTimer=New-Object Windows.Forms.Timer;$profileTimer.Interval=400
 $profileTimer.Add_Tick({
   if(!$script:cfg.AutoProfile -or $script:shortcutEditing -or !$script:probeReady){return}
   if(Test-Path -LiteralPath $fnPause){$script:cfg.AutoProfile=$false;Save-Config;return}
   try{
     if($script:profileTask -and $script:profileTask.IsCompleted){
       $task=$script:profileTask;$script:profileTask=$null;$script:profileLast=Get-Date
-      if(((Get-Date)-$script:profileStarted).TotalMilliseconds -le 2500){
-        $devices=@($task.Result | Where-Object {$_.Kind -in @('USB','Bluetooth') -and $_.Connected})
-        # Explicit nested loops avoid ambiguous pipeline scope and accept exactly one bound device.
-        $matches=@()
-        foreach($p in @($script:cfg.Profiles)){
-          if(!$p.DeviceId){continue}
-          $one=@($devices | Where-Object {$_.InstanceId -eq $p.DeviceId})
-          if($one.Count -eq 1){$matches+= $p}
-        }
-        $target=if($matches.Count -eq 1){$matches[0].Id}else{$script:cfg.DefaultProfile}
-        Switch-Profile $target
-      }else{Switch-Profile $script:cfg.DefaultProfile}
+      $age=((Get-Date)-$script:profileStarted).TotalMilliseconds
+      if($age -ge 0 -and $age -le 2500 -and $script:profileTaskRevision -eq $script:profileRevision){
+        $route=Resolve-ProfileRoute $script:cfg.Profiles @($task.Result) $script:cfg.DefaultProfile ([KeySwitch22.DeviceProbe]::BluetoothStatusFresh())
+        if($route.State -in @('Bound','Default')){
+          if($route.Id -eq $script:profileCandidate){
+            $script:profileGate=$true;$script:profileConfirmedId=$route.Id;$script:profileProofAt=[DateTime]::UtcNow;$script:profileBluetooth=$route.Bluetooth
+            Switch-Profile $route.Id
+          }else{$script:profileGate=$false;$script:profileCandidate=$route.Id}
+        }else{$script:profileGate=$false;$script:profileCandidate=''}
+      }else{$script:profileGate=$false;$script:profileCandidate=''}
     }
-    if($script:profileTask -and ((Get-Date)-$script:profileStarted).TotalMilliseconds -gt 2500){Switch-Profile $script:cfg.DefaultProfile}
-    if(!$script:profileTask -and ((Get-Date)-$script:profileLast).TotalMilliseconds -ge 1200){
-      $script:profileStarted=Get-Date;$script:profileTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
+    if($script:profileTask -and ((Get-Date)-$script:profileStarted).TotalMilliseconds -gt 2500){$script:profileGate=$false;$script:profileCandidate=''}
+    if(!$script:profileTask -and ((Get-Date)-$script:profileLast).TotalMilliseconds -ge 800){
+      $script:profileStarted=Get-Date;$script:profileTaskRevision=$script:profileRevision;$script:profileTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
     }
-  }catch{Switch-Profile $script:cfg.DefaultProfile;$script:profileLast=Get-Date}
+  }catch{$script:profileGate=$false;$script:profileCandidate='';$script:profileLast=Get-Date}
 })
 $profileTimer.Start()
 
@@ -2401,7 +2577,9 @@ $btTimer.Add_Tick({
       if(@($script:btPending | Where-Object {!$_.IsCompleted}).Count -eq 0){
         if(!$script:btExpired -and ($now-$script:btStarted) -le 2*$freq){
           [Guid[]]$ids=@(Read-BluetoothQuery $script:btPending)
-          [void][KeySwitch22.DeviceProbe]::PublishBluetooth($ids,$script:btStarted)
+          $complete=(@($script:btPending).Count -eq @($script:btSelectors).Count -and @($script:btPending | Where-Object {$_.Status -ne [Threading.Tasks.TaskStatus]::RanToCompletion}).Count -eq 0)
+          $changed=[KeySwitch22.DeviceProbe]::PublishBluetooth($ids,$script:btStarted,$complete)
+          if($changed -and $script:cfg.AutoProfile){Invalidate-ProfileRoute}
         }else{Clear-BluetoothStatus}
         $script:btPending=$null;$script:btExpired=$false
         $script:btNext=$now+[long]($freq*0.65)
@@ -2477,6 +2655,8 @@ $timer.Add_Tick({
   }
   if($script:deviceWatch -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial){
     $script:lastDeviceSerial=$script:deviceWatch.Serial
+    Invalidate-ProfileRoute;$pDevice.Items.Clear();$script:profileDeviceChecked=[DateTime]::MinValue
+    if($script:cfg.AutoProfile -and $script:shotHelper){$script:shotHelper.Stop();$script:shotWanted=-1}
     if($script:btAvailable){Invalidate-Bluetooth}
     if($script:cfg.ShotOnlyUSB){
       $script:shotConnected=$false;$script:shotLastChecked=[DateTime]::MinValue
@@ -2613,13 +2793,31 @@ $mRestore.Add_Click({
     # Atomic settings write. Only after successful disk commit replace the in-memory config.
     Save-Json $config $next
     $script:cfg=$next;$script:shotWanted=-1;$script:armed=$false
-    $script:profileTask=$null;$script:shotTask=$null;$script:shotConnected=$false
+    Invalidate-ProfileRoute;$script:shotTask=$null;$script:shotConnected=$false
     if($script:shotHelper){[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices}
     $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
     Refresh-Studio;Update-Shot -Force
     Notice '還原完成，原設定已備份。所有自訂輸入維持暫停；請檢查規則後手動啟用。外觀／語言於下次啟動套用。'
   }catch{Notice "還原未完成：$($_.Exception.Message)" 'Warning'}finally{$dialog.Dispose()}
 })
+$mProfiles.Add_DropDownOpening({
+  $mProfiles.DropDownItems.Clear()
+  foreach($profile in @($script:cfg.Profiles)){
+    $item=$mProfiles.DropDownItems.Add([string]$profile.Name)
+    $item.Tag=$profile.Id;$item.Checked=($profile.Id -eq $script:cfg.ActiveProfile)
+    $item.Enabled=(!$script:shortcutEditing -and !$script:exitWatch)
+    $item.Add_Click({
+      param($sender,$e)
+      try{
+        if($script:shortcutEditing -or $script:exitWatch){return}
+        $script:cfg.AutoProfile=$false;Invalidate-ProfileRoute
+        Switch-Profile ([string]$sender.Tag);Save-Config;Update-Shot -Force
+        State ('已手動切換設定檔：'+(Profile-Name $script:cfg.ActiveProfile))
+      }catch{State "設定檔切換失敗：$_"}
+    })
+  }
+})
+$bGuide.Add_Click({Open-GettingStarted});$mGuide.Add_Click({Show-Window;Open-GettingStarted})
 $tip.Add_DoubleClick({Show-Window})
 $mExit.Add_Click({
   if($script:exitWatch){return}
@@ -2649,7 +2847,7 @@ try{
 $timer.Start()
 try{
   # A tray-only context starts hidden if login auto-start was requested.
-  $f.Add_Shown({if($AtLogon -and ($script:armed -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}})
+  $f.Add_Shown({if($AtLogon -and ($script:armed -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}elseif(!$AtLogon -and !$script:cfg.OnboardingSeen){try{Open-GettingStarted}catch{State "無法開啟首次使用引導：$_"}}})
   if($script:cfg.AutoUpdate){Start-ReleaseCheck}
   [Windows.Forms.Application]::Run($f)
 }finally{
@@ -2657,7 +2855,7 @@ try{
   $timer.Stop();$scanTimer.Stop();$scanTimer.Dispose();$tip.Visible=$false;$tip.Dispose()
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
-  $profileTimer.Stop();$profileTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$studio.Dispose()
+  $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$studio.Dispose()
   $shotForm.Dispose();$fnForm.Dispose();$pairMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
