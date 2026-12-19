@@ -21,14 +21,21 @@ function Backup-ExistingSettings([string]$directory){
   if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw '升級備份驗證失敗，舊設定保留。'}
   return $target
 }
-function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 3.8.1','OK',$kind) | Out-Null}
-try{
-  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 3.8.1？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 3.8.1','YesNo','Question') -ne 'Yes'){exit}
+# Hold the UI lifetime mutex from before the backup through registration.
+function Enter-InstallLock([string]$name='Global\KeySwitch.UI.v1'){
+  $mutex=New-Object System.Threading.Mutex($false,$name)
+  $held=$false
   try{
-    $running=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1')
-    $running.Dispose()
-    throw '請先由系統匣選擇「恢復並離開」，再重新執行安裝。'
-  }catch [Threading.WaitHandleCannotBeOpenedException]{}
+    try{$held=$mutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$held=$true}
+    if(!$held){throw 'LAYR 正在運作或另有安裝程序。請先從系統匣選擇「恢復並離開」，並等候復原完成後再試。'}
+    return $mutex
+  }finally{if(!$held){$mutex.Dispose()}}
+}
+function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 3.8.2','OK',$kind) | Out-Null}
+$installLock=$null;$installed=$false
+try{
+  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 3.8.2？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 3.8.2','YesNo','Question') -ne 'Yes'){exit}
+  $installLock=Enter-InstallLock
   $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'KeySwitch'
   if(!(Test-Path -LiteralPath $dir)){New-Item -ItemType Directory -Path $dir | Out-Null}
   if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '安裝資料夾為連結，已停止。'}
@@ -66,7 +73,7 @@ try{
   if($compiled){
     # Check the compiled file is a managed .NET assembly before installing it.
     $name=[Reflection.AssemblyName]::GetAssemblyName($stage)
-    if($name.Version.ToString() -ne '3.8.1.0'){throw '編譯後版本檢查失敗。'}
+    if($name.Version.ToString() -ne '3.8.2.0'){throw '編譯後版本檢查失敗。'}
     Move-Item -LiteralPath $stage -Destination (Join-Path $dir 'KeySwitch.exe') -Force
   }else{
     if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}
@@ -90,9 +97,16 @@ try{
   $uninstall='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KeySwitch'
   $null=New-Item -Path $uninstall -Force
   $uninstallCommand=if($compiled){'"'+(Join-Path $dir 'KeySwitch.exe')+'" --uninstall'}else{'"'+$ps+'" -NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $dir 'KeySwitch.ps1')+'" -Uninstall'}
-  foreach($property in @{DisplayName='LAYR';DisplayVersion='3.8.1 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
+  foreach($property in @{DisplayName='LAYR';DisplayVersion='3.8.2 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
     $null=New-ItemProperty -Path $uninstall -Name $property.Key -Value $property.Value -PropertyType String -Force
   }
   $null=New-ItemProperty -Path $uninstall -Name 'NoModify' -Value 1 -PropertyType DWord -Force
   $null=New-ItemProperty -Path $uninstall -Name 'NoRepair' -Value 1 -PropertyType DWord -Force
+  $installed=$true
 }catch{Info "安裝未完成：$($_.Exception.Message)" 'Error';exit 1}
+finally{if($installLock){$installLock.ReleaseMutex();$installLock.Dispose()}}
+# Start only after successful registration and lock release.
+if($installed){
+  try{Start-Process -FilePath $ps -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $dir 'KeySwitch.ps1')+'"')}
+  catch{Info '安裝已完成，但未能自動啟動。請從開始功能表開啟 LAYR。' 'Warning'}
+}

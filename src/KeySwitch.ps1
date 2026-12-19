@@ -58,6 +58,16 @@ function Save-Json($path,$obj){
   if(Test-Path -LiteralPath $path){$bak="$path.$PID.bak";[IO.File]::Replace($tmp,$path,$bak);Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue}else{[IO.File]::Move($tmp,$path)}
 }
 function Read-Json($path){if(Test-Path -LiteralPath $path){Get-Content -LiteralPath $path -Raw | ConvertFrom-Json}}
+function Read-StartupConfig([string]$path){
+  if(!(Test-Path -LiteralPath $path)){return}
+  $info=Get-Item -LiteralPath $path -Force
+  if($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -gt 1048576){throw 'Invalid or unsafe settings file.'}
+  $raw=Get-Content -LiteralPath $path -Raw -Encoding UTF8
+  if(!$raw -or !$raw.TrimStart().StartsWith('{')){throw 'Settings must be a JSON object.'}
+  $data=ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+  if($data -isnot [pscustomobject]){throw 'Invalid settings object.'}
+  return $data
+}
 function Safe-Id($id){ return ($id -is [string] -and $id.Length -gt 5 -and $id.Length -lt 1024 -and $id -match '^[A-Za-z0-9_&.{}#\\+\-]+$') }
 # Use literal, case-insensitive prefixes instead of fragile escaped regular expressions.
 function Test-HpInternal($id){
@@ -92,6 +102,13 @@ function Legacy-Problem($id){
   catch { return -1 }
 }
 
+# Acquire the same lifetime lock as the installer before reading installed program files.
+# Recovery and boot tasks must remain independently accessible.
+if(!$Install -and !$Recover -and !$BootRecover -and !$Uninstall -and $WatchPid -le 0){
+  $uiMutex=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
+  try{$uiHeld=$uiMutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$uiHeld=$true}
+  if(!$uiHeld){$uiMutex.Dispose();exit}
+}
 # Inventory reads only. Native SetupAPI avoids a WMI query for every parent.
 $script:probeReady=$false
 try{
@@ -194,7 +211,7 @@ if($Install){
     Ensure-BootTask
     Start-MenuLinks
     Log 'Install completed'
-    Start-Process -FilePath $ps -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+$main+'"')
+    # Install.ps1 starts the application only after releasing the installation lock.
   }catch{Notice "安裝失敗：$($_.Exception.Message)" 'Error';exit 1}
   exit
 }
@@ -207,13 +224,12 @@ if($Recover -or $BootRecover){
   exit
 }
 if($Uninstall){
+  $running=$null;$held=$false
   try{
-    Stop-Auto
     $running=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
-    $held=$false
-    try{try{$held=$running.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$held=$true}
-      if(!$held){throw '請先在系統匣選擇「恢復並離開」，再重新執行移除。'}
-    }finally{if($held){$running.ReleaseMutex()};$running.Dispose()}
+    try{$held=$running.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$held=$true}
+    if(!$held){throw '請先在系統匣選擇「恢復並離開」，並等候其他安裝程序完成，再重新執行移除。'}
+    Stop-Auto
     Login-Task $false
     Unregister-ScheduledTask -TaskName $bootTask -Confirm:$false -ErrorAction SilentlyContinue
     $folder=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'KeySwitch'
@@ -229,6 +245,7 @@ if($Uninstall){
     Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KeySwitch' -Recurse -Force -ErrorAction SilentlyContinue
 
   }catch{Notice "移除未完成：$_" 'Error';exit 1}
+  finally{if($running){if($held){$running.ReleaseMutex()};$running.Dispose()}}
   exit
 }
 if($WatchPid -gt 0){
@@ -246,12 +263,14 @@ if($WatchPid -gt 0){
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
-$uiMutex=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
-try{$uiHeld=$uiMutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$uiHeld=$true}
-if(!$uiHeld){exit}
 $script:token=[Guid]::NewGuid().ToString('N')
 $script:firstLaunch=!(Test-Path -LiteralPath $config)
-$script:cfg=Read-Json $config
+try{$script:cfg=Read-StartupConfig $config}catch{
+  Log "Settings could not be read; original retained: $($_.Exception.Message)"
+  try{if(Test-Path -LiteralPath $journal){Stop-Auto}}catch{Log "Settings error recovery failed: $_"}
+  Notice "設定檔無法讀取，LAYR 未啟動任何快捷鍵或屏蔽，原檔未修改。請先使用開始功能表的緊急恢復（如有需要），將損壞的 settings.json 移到其他位置後重新開啟 LAYR，再透過系統匣的安全還原功能選取 $dir\settings-backups 中有效的完整備份。勿直接刪除原檔。" 'Error'
+  $uiMutex.ReleaseMutex();$uiMutex.Dispose();exit 1
+}
 if(!$script:cfg){$script:cfg=[pscustomobject]@{Internal='';External='';Armed=$false;Startup=$false}}
 foreach($property in (@{ShotKey=0;ShotOnlyUSB=$false;ShotReceiver=''}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
@@ -284,7 +303,7 @@ $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.1 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.2 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -331,7 +350,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.1 Beta' 627 26 125 26
+$ver=Label '3.8.2 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -473,8 +492,8 @@ $script:shotWanted=-1
 $script:shotTask=$null
 $script:shotTaskId=''
 $script:shotCheckedId=''
-$script:shotLastChecked=[DateTime]::MinValue
-$script:shotStarted=[DateTime]::MinValue
+$script:shotLastChecked=0L
+$script:shotStarted=0L
 $script:shotConnected=$false
 $script:shotBluetoothContainer=[Guid]::Empty
 $script:shortcutEditing=$false
@@ -1479,6 +1498,15 @@ function Render-Rules{
   $shotList.Items.Clear()
   foreach($r in $script:editableRules){[void]$shotList.Items.Add( ('{0}    →    {1}' -f [KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers),(Action-Name $r.Action)) )}
 }
+# Monotonic timestamps measure the age of the actual observation, not when a delayed scan is read.
+function Observation-AgeMs([long]$observed,[long]$now){
+  if($observed -le 0 -or $now -lt $observed){return [double]::PositiveInfinity}
+  return (($now-$observed)*1000.0/[Diagnostics.Stopwatch]::Frequency)
+}
+function Invalidate-ShotProof{
+  $script:shotConnected=$false;$script:shotLastChecked=0L
+  $script:shotBluetoothContainer=[Guid]::Empty;$script:shotTaskId=''
+}
 function Update-Shot([switch]$Force){
   if(!$script:shotHelper){$shotStatus.Text='快捷鍵元件不可用。';return}
   try{
@@ -1493,6 +1521,12 @@ function Update-Shot([switch]$Force){
       return
     }
     if($script:shortcutEditing){return}
+    # Do not re-arm on a device/power notification before the main timer invalidates its scans.
+    if(($script:cfg.AutoProfile -or $script:cfg.ShotOnlyUSB) -and $script:deviceWatch -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial){
+      Invalidate-ShotProof
+      if($script:shotWanted -ne -1){$script:shotHelper.Stop();$script:shotWanted=-1}
+      return
+    }
     if($script:cfg.AutoProfile -and !(Test-ProfileGate)){
       if($script:shotWanted -ne 3){$script:shotHelper.Stop();$script:shotWanted=3}
       $shotStatus.Text='自動設定檔等待唯一、安全且最新的裝置確認；快捷鍵暫停。'
@@ -1510,22 +1544,24 @@ function Update-Shot([switch]$Force){
     $waiting=$false
     if($requested -and $script:cfg.ShotOnlyUSB){
       $id=[string]$script:cfg.ShotReceiver
-      if($Force -or $script:shotCheckedId -ne $id){
-        $script:shotConnected=$false;$script:shotBluetoothContainer=[Guid]::Empty;$script:shotLastChecked=[DateTime]::MinValue
+      if($Force -or ($script:shotTaskId -and $script:shotTaskId -ne $id)){Invalidate-ShotProof}
+      if($script:shotCheckedId -ne $id){
+        $script:shotConnected=$false;$script:shotBluetoothContainer=[Guid]::Empty;$script:shotLastChecked=0L
       }
+      $now=[Diagnostics.Stopwatch]::GetTimestamp()
       if($script:shotTask -and $script:shotTask.IsCompleted){
         $task=$script:shotTask;$script:shotTask=$null
-        if($script:shotTaskId -eq $id -and ((Get-Date)-$script:shotStarted).TotalMilliseconds -le 2500){
+        if($script:shotTaskId -eq $id -and (Observation-AgeMs $script:shotStarted $now) -le 2500){
           $found=@($task.Result | Where-Object {$_.InstanceId -eq $id -and $_.Kind -in @('USB','Bluetooth') -and $_.Connected})
           $script:shotConnected=$found.Count -eq 1
           $script:shotBluetoothContainer=[Guid]::Empty
           if($script:shotConnected -and $found[0].Kind -eq 'Bluetooth'){$script:shotBluetoothContainer=$found[0].ContainerId}
-          $script:shotCheckedId=$id;$script:shotLastChecked=Get-Date
-        }
+          $script:shotCheckedId=$id;$script:shotLastChecked=$script:shotStarted
+        }else{$script:shotConnected=$false;$script:shotLastChecked=0L}
       }
-      $age=((Get-Date)-$script:shotLastChecked).TotalMilliseconds
+      $age=Observation-AgeMs $script:shotLastChecked $now
       if((Safe-Id $id) -and !$script:shotTask -and ($age -ge 1200 -or $script:shotCheckedId -ne $id)){
-        $script:shotTaskId=$id;$script:shotStarted=Get-Date
+        $script:shotTaskId=$id;$script:shotStarted=$now
         $script:shotTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
       }
       if($script:shotBluetoothContainer -ne [Guid]::Empty -and ![KeySwitch22.DeviceProbe]::BluetoothConnected($script:shotBluetoothContainer)){$script:shotConnected=$false}
@@ -2139,18 +2175,18 @@ function Resolve-ProfileRoute($profiles,$devices,[string]$defaultId,[bool]$bluet
 }
 function Test-ProfileGate{
   if(!$script:cfg.AutoProfile){return $true}
-  $age=([DateTime]::UtcNow-$script:profileProofAt).TotalMilliseconds
+  $age=Observation-AgeMs $script:profileProofAt ([Diagnostics.Stopwatch]::GetTimestamp())
   $wasConfirmed=$script:profileGate
   if(!$script:profileGate -or $script:profileConfirmedId -ne $script:cfg.ActiveProfile -or $age -lt 0 -or $age -gt 3000 -or ($script:profileBluetooth -and ![KeySwitch22.DeviceProbe]::BluetoothStatusFresh())){
     $script:profileGate=$false
-    if($wasConfirmed -and ($age -lt 0 -or $age -gt 3000)){$script:profileCandidate=''}
+    if($wasConfirmed){$script:profileCandidate='';$script:profileCandidateAt=0L}
     return $false
   }
   return $true
 }
 function Invalidate-ProfileRoute{
-  $script:profileRevision++;$script:profileGate=$false;$script:profileCandidate='';$script:profileProofAt=[DateTime]::MinValue
-  $script:profileLast=[DateTime]::MinValue
+  $script:profileRevision++;$script:profileGate=$false;$script:profileCandidate='';$script:profileProofAt=0L;$script:profileCandidateAt=0L
+  $script:profileLast=0L
 }
 function Refresh-Profiles{
   $pList.Items.Clear()
@@ -2361,7 +2397,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.1 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.2 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 99 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2372,7 +2408,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.8.1 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.8.2 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null;$script:availableRelease=$null
 function Start-ReleaseCheck{
@@ -2417,7 +2453,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.1'){
+    if($latest -gt [version]'3.8.2'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -2476,31 +2512,32 @@ function Open-GettingStarted{
 }
 
 # Auto profile selection uses the same read-only, async device snapshot and Bluetooth live proof.
-$script:profileTask=$null;$script:profileStarted=[DateTime]::MinValue;$script:profileLast=[DateTime]::MinValue
-$script:profileRevision=0;$script:profileTaskRevision=-1;$script:profileGate=$false;$script:profileCandidate='';$script:profileConfirmedId='';$script:profileProofAt=[DateTime]::MinValue;$script:profileBluetooth=$false
+$script:profileTask=$null;$script:profileStarted=0L;$script:profileLast=0L
+$script:profileRevision=0;$script:profileTaskRevision=-1;$script:profileGate=$false;$script:profileCandidate='';$script:profileConfirmedId='';$script:profileProofAt=0L;$script:profileCandidateAt=0L;$script:profileBluetooth=$false
 $profileTimer=New-Object Windows.Forms.Timer;$profileTimer.Interval=400
 $profileTimer.Add_Tick({
   if(!$script:cfg.AutoProfile -or $script:shortcutEditing -or !$script:probeReady){return}
   if(Test-Path -LiteralPath $fnPause){$script:cfg.AutoProfile=$false;Save-Config;return}
   try{
+    $now=[Diagnostics.Stopwatch]::GetTimestamp()
     if($script:profileTask -and $script:profileTask.IsCompleted){
-      $task=$script:profileTask;$script:profileTask=$null;$script:profileLast=Get-Date
-      $age=((Get-Date)-$script:profileStarted).TotalMilliseconds
+      $task=$script:profileTask;$script:profileTask=$null;$script:profileLast=$now
+      $age=Observation-AgeMs $script:profileStarted $now
       if($age -ge 0 -and $age -le 2500 -and $script:profileTaskRevision -eq $script:profileRevision){
         $route=Resolve-ProfileRoute $script:cfg.Profiles @($task.Result) $script:cfg.DefaultProfile ([KeySwitch22.DeviceProbe]::BluetoothStatusFresh())
         if($route.State -in @('Bound','Default')){
-          if($route.Id -eq $script:profileCandidate){
-            $script:profileGate=$true;$script:profileConfirmedId=$route.Id;$script:profileProofAt=[DateTime]::UtcNow;$script:profileBluetooth=$route.Bluetooth
+          if($route.Id -eq $script:profileCandidate -and (Observation-AgeMs $script:profileCandidateAt $now) -le 5000){
+            $script:profileGate=$true;$script:profileConfirmedId=$route.Id;$script:profileProofAt=$script:profileStarted;$script:profileCandidateAt=$script:profileStarted;$script:profileBluetooth=$route.Bluetooth
             Switch-Profile $route.Id
-          }else{$script:profileGate=$false;$script:profileCandidate=$route.Id}
+          }else{$script:profileGate=$false;$script:profileCandidate=$route.Id;$script:profileCandidateAt=$script:profileStarted}
         }else{$script:profileGate=$false;$script:profileCandidate=''}
       }else{$script:profileGate=$false;$script:profileCandidate=''}
     }
-    if($script:profileTask -and ((Get-Date)-$script:profileStarted).TotalMilliseconds -gt 2500){$script:profileGate=$false;$script:profileCandidate=''}
-    if(!$script:profileTask -and ((Get-Date)-$script:profileLast).TotalMilliseconds -ge 800){
-      $script:profileStarted=Get-Date;$script:profileTaskRevision=$script:profileRevision;$script:profileTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
+    if($script:profileTask -and (Observation-AgeMs $script:profileStarted $now) -gt 2500){$script:profileGate=$false;$script:profileCandidate=''}
+    if(!$script:profileTask -and (Observation-AgeMs $script:profileLast $now) -ge 800){
+      $script:profileStarted=$now;$script:profileTaskRevision=$script:profileRevision;$script:profileTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
     }
-  }catch{$script:profileGate=$false;$script:profileCandidate='';$script:profileLast=Get-Date}
+  }catch{$script:profileGate=$false;$script:profileCandidate='';$script:profileLast=[Diagnostics.Stopwatch]::GetTimestamp()}
 })
 $profileTimer.Start()
 
@@ -2661,8 +2698,7 @@ $timer.Add_Tick({
     if($script:cfg.AutoProfile -and $script:shotHelper){$script:shotHelper.Stop();$script:shotWanted=-1}
     if($script:btAvailable){Invalidate-Bluetooth}
     if($script:cfg.ShotOnlyUSB){
-      $script:shotConnected=$false;$script:shotLastChecked=[DateTime]::MinValue
-      $script:shotTaskId=''
+      Invalidate-ShotProof
       if($script:shotHelper){$script:shotHelper.Stop();$script:shotWanted=-1}
     }
     if($script:filter){$script:filter.NotifyDeviceChange()}
@@ -2795,7 +2831,7 @@ $mRestore.Add_Click({
     # Atomic settings write. Only after successful disk commit replace the in-memory config.
     Save-Json $config $next
     $script:cfg=$next;$script:shotWanted=-1;$script:armed=$false
-    Invalidate-ProfileRoute;$script:shotTask=$null;$script:shotConnected=$false
+    Invalidate-ProfileRoute;Invalidate-ShotProof
     if($script:shotHelper){[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices}
     $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
     Refresh-Studio;Update-Shot -Force

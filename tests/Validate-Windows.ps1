@@ -129,6 +129,64 @@ try{
 }finally{Remove-Item -LiteralPath $upgradeDir -Recurse -Force}
 
 
+# Verify the actual installation mutex against a competing PowerShell runspace.
+$lockFn=$installAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Enter-InstallLock'},$true)
+. ([scriptblock]::Create($lockFn.Extent.Text))
+$lockName='Local\LAYR-test-'+[Guid]::NewGuid().ToString('N')
+$lock=Enter-InstallLock $lockName
+$competing=[PowerShell]::Create()
+$runspace=[RunspaceFactory]::CreateRunspace();$runspace.ThreadOptions='UseNewThread';$runspace.Open();$competing.Runspace=$runspace
+try{
+    $null=$competing.AddScript("param(`$name)`n"+$lockFn.Extent.Text+"`n"+'try{$m=Enter-InstallLock $name;$m.ReleaseMutex();$m.Dispose();"acquired"}catch{"blocked"}').AddArgument($lockName)
+    $result=@($competing.Invoke())
+    if($competing.HadErrors -or $result.Count -ne 1 -or [string]$result[0] -ne 'blocked'){throw 'Concurrent installer was not rejected'}
+}finally{$competing.Dispose();$runspace.Dispose();$lock.ReleaseMutex();$lock.Dispose()}
+$after=Enter-InstallLock $lockName
+$after.ReleaseMutex();$after.Dispose()
+Write-Host 'Installation mutual exclusion and release passed (isolated named mutex, no files installed).'
+
+# Verify unreadable settings never get replaced silently and that stale scans cannot re-arm.
+& {
+    $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+    foreach($name in @('Read-StartupConfig','Observation-AgeMs','Invalidate-ShotProof','Update-Shot')){
+        $definition=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $file=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-settings-'+[Guid]::NewGuid().ToString('N')+'.json')
+    try{
+        if(Read-StartupConfig $file){throw 'Missing settings should be first launch'}
+        [IO.File]::WriteAllText($file,'{"ShortcutsEnabled":true,"ShortcutRules":[]}')
+        $data=Read-StartupConfig $file
+        if(!$data.ShortcutsEnabled){throw 'Valid settings rejected'}
+        foreach($bad in @('','null','[]','[{"ok":true}]','{"x":','"text"')){
+            [IO.File]::WriteAllText($file,$bad)
+            $hash=(Get-FileHash -LiteralPath $file).Hash;$rejected=$false
+            try{$null=Read-StartupConfig $file}catch{$rejected=$true}
+            if(!$rejected -or (Get-FileHash -LiteralPath $file).Hash -ne $hash){throw 'Invalid settings accepted or overwritten'}
+        }
+        [IO.File]::WriteAllText($file,(' '*1048577))
+        $rejected=$false;try{$null=Read-StartupConfig $file}catch{$rejected=$true}
+        if(!$rejected){throw 'Oversized settings accepted'}
+        $frequency=[Diagnostics.Stopwatch]::Frequency
+        if((Observation-AgeMs $frequency (3*$frequency)) -ne 2000 -or
+           ![double]::IsPositiveInfinity((Observation-AgeMs 0 $frequency)) -or
+           ![double]::IsPositiveInfinity((Observation-AgeMs (2*$frequency) $frequency))){throw 'Monotonic observation age regression'}
+        $script:shotTask=[pscustomobject]@{IsCompleted=$false}
+        $script:shotTaskId='old';$script:shotConnected=$true;$script:shotLastChecked=$frequency
+        $script:shotBluetoothContainer=[Guid]::NewGuid()
+        $script:shotHelper=[pscustomobject]@{Count=0}
+        $script:shotHelper|Add-Member ScriptMethod Stop {$this.Count++}
+        $script:cfg=[pscustomobject]@{AutoProfile=$true;ShotOnlyUSB=$true}
+        $script:deviceWatch=[pscustomobject]@{Serial=2}
+        $script:lastDeviceSerial=1;$script:shotWanted=1;$script:shortcutEditing=$false
+        $fnPause=$file+'.not-present'
+        Update-Shot
+        if($script:shotTaskId -or $script:shotConnected -or $script:shotLastChecked -ne 0 -or
+           $script:shotBluetoothContainer -ne [Guid]::Empty -or !$script:shotTask -or $script:shotHelper.Count -ne 1){throw 'Device change did not invalidate prior proof before rearming'}
+        Write-Host 'Malformed/oversized settings preserved, monotonic scan freshness and pending device-change safety gate passed.'
+    }finally{Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue;$script:shotHelper=$null;$script:shotTask=$null;$script:deviceWatch=$null}
+}
+
 # Function-row calibration validation. No native keyboard hooks are installed by these tests.
 function FnRule([uint32]$key,[uint32]$returnKey,[string]$action){
     $r=New-Object KeySwitch21.FunctionRowRule
@@ -226,7 +284,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
     function State{}
     $studioTokens=$null;$studioErrors=$null
     $astStudio=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$studioTokens,[ref]$studioErrors)
-    foreach($name in @('Get-ShortcutRules','Get-FunctionRows','Action-Name')){
+    foreach($name in @('Get-ShortcutRules','Get-FunctionRows','Action-Name','Observation-AgeMs')){
       $definition=$astStudio.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
       . ([scriptblock]::Create($definition.Extent.Text))
     }
@@ -299,14 +357,14 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $btDown=[pscustomobject]@{InstanceId=$profilesTest[2].DeviceId;Kind='Bluetooth';Connected=$false}
       if((Resolve-ProfileRoute $profilesTest @($usb) 'default' $true).Id -ne 'usb' -or (Resolve-ProfileRoute $profilesTest @($bt) 'default' $true).Id -ne 'bt' -or (Resolve-ProfileRoute $profilesTest @() 'default' $true).Id -ne 'default'){throw 'Profile routing single or fallback regression'}
       if((Resolve-ProfileRoute $profilesTest @($usb,$bt) 'default' $true).State -ne 'Ambiguous' -or (Resolve-ProfileRoute $profilesTest @($usb,$usb) 'default' $true).State -ne 'Ambiguous' -or (Resolve-ProfileRoute $profilesTest @($usb,$btDown) 'default' $false).State -ne 'Unknown'){throw 'Ambiguous or stale device route accepted'}
-      $script:cfg.AutoProfile=$true;$script:profileGate=$true;$script:profileConfirmedId=$script:cfg.ActiveProfile;$script:profileProofAt=[DateTime]::UtcNow;$script:profileBluetooth=$false
+      $script:cfg.AutoProfile=$true;$script:profileGate=$true;$script:profileConfirmedId=$script:cfg.ActiveProfile;$script:profileProofAt=[Diagnostics.Stopwatch]::GetTimestamp();$script:profileBluetooth=$false
       if(!(Test-ProfileGate)){throw 'Fresh auto-profile gate rejected'}
       # Simulate the 250ms shortcut timer between the first and second device snapshots.
-      $script:profileGate=$false;$script:profileCandidate='usb';$script:profileProofAt=[DateTime]::MinValue
+      $script:profileGate=$false;$script:profileCandidate='usb';$script:profileProofAt=0L
       if((Test-ProfileGate) -or (Test-ProfileGate) -or $script:profileCandidate -ne 'usb'){throw 'Waiting gate prematurely erased the first matching snapshot'}
-      $script:profileGate=$true;$script:profileCandidate=$script:cfg.ActiveProfile;$script:profileProofAt=[DateTime]::UtcNow
+      $script:profileGate=$true;$script:profileCandidate=$script:cfg.ActiveProfile;$script:profileProofAt=[Diagnostics.Stopwatch]::GetTimestamp()
       if(!(Test-ProfileGate)){throw 'Second confirmation did not open the gate'}
-      $script:profileProofAt=[DateTime]::UtcNow.AddSeconds(-4)
+      $script:profileProofAt=[Diagnostics.Stopwatch]::GetTimestamp()-4*[Diagnostics.Stopwatch]::Frequency
       if((Test-ProfileGate) -or $script:profileCandidate){throw 'Stale confirmed gate was accepted or retained its candidate'}
       $script:cfg.AutoProfile=$false
       if(!(Test-ProfileGate)){throw 'Manual profile gate incorrectly blocked'}

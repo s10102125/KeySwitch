@@ -10,7 +10,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v3.8.1 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v3.8.2 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -44,12 +44,17 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 設定檔頁面可直接掃描已連線的 USB／藍牙鍵盤與綁定個別裝置；系統匣可手動切換設定檔。自動模式須連續兩次確認唯一匹配；同時匹配多個設定檔、裝置資訊過期或藍牙狀態不明時暫停，無匹配且掃描成功才回 Default。設定檔只管理全域快捷鍵，並非逐把鍵盤重映射；不會切換或啟用 HP 屏蔽。
 - 可直接開啟已驗證來源的 GitHub Release 下載連結，再選取下載的 EXE 核對 Release 提供的 SHA-256 與大小。缺少可信的資產資訊則回官方下載頁。更新需先正常退出 LAYR，再自行執行安裝；不在管理員背景偷偷下載或執行程式，不繞過 SmartScreen。SHA-256 相符不等於數位簽章。
 
+## 3.8.2 可靠性修正
+- 更新、移除及應用程式執行使用同一個互斥鎖；安裝完成註冊並釋放鎖後才開啟 LAYR，避免兩個安裝程序或應用程式同時修改／載入元件。不是完整交易式安裝，安裝遭斷電仍可能需要重裝。
+- 限定外接鍵盤的快捷鍵及自動設定檔採單調計時（不受系統日期時間調整影響），以開始掃描時刻計算有效期；設備或電源變更後先停止快捷鍵、丟棄舊證據再確認。未完成的舊背景查詢不會重新啟用快捷鍵。
+- 讀不到設定、JSON 格式錯誤或超過 1 MB 時停止啟動並保留原檔，顯示復原指引。有效的舊設定不會因更新自動重設。實機安裝、輸入及睡眠喚醒仍待驗。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
-- [LAYR Setup v3.8.1（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.8.1-beta/LAYR-Setup-v3.8.1-x64.exe) — 單一安裝程式。
-- [v3.8.1 ZIP 備用安裝包](downloads/LAYR-v3.8.1-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v3.8.2（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.8.2-beta/LAYR-Setup-v3.8.2-x64.exe) — 單一安裝程式。
+- [v3.8.2 ZIP 備用安裝包](downloads/LAYR-v3.8.2-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -158,6 +163,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 3.8.2 | 安裝與執行互斥、連線證據時效、損壞設定安全提示 |
 | 3.8.1 | 修正多鍵盤等待第二次確認的定時檢查競態 |
 | 3.8.0 | 首次使用引導、多鍵盤安全切換、更新下載與 SHA-256 核對 |
 | 3.7.0 | 安全還原設定、按鍵測試、通知控制 |
