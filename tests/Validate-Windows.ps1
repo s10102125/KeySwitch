@@ -73,6 +73,34 @@ $btNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(2,'bluetooth-unconfirmed'
 $failureNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(3,'failure',$false)
 if($usbNotice.Serial -ne 1 -or $btNotice.Serial -ne 2 -or $failureNotice.Serial -ne 3 -or $usbNotice.Title -eq $btNotice.Title -or $usbNotice.Detail -eq $failureNotice.Detail -or $failureNotice.Title -eq $usbNotice.Title){throw 'Recovery notification safety message regression'}
 Write-Host 'Native Snipping Tool routing, fixed shortcut and distinct recovery/failure notice construction passed.'
+# Pure recovery notification transitions, including flapping, duplicate scans and clock gaps.
+$tracker=New-Object KeySwitch23.ConnectionNoticeTracker
+if($tracker.Protected(0) -or !$tracker.Disconnected() -or $tracker.Disconnected()){throw 'Duplicate disconnect notice'}
+if($tracker.Protected(100) -or $tracker.Protected(1500)){throw 'Premature reconnect'}
+$tracker.Uncertain()
+if($tracker.Protected(1600) -or $tracker.Disconnected() -or $tracker.Protected(2000) -or $tracker.Protected(3499) -or !$tracker.Protected(3500) -or $tracker.Protected(8000)){throw 'Reconnect debounce regression'}
+if(!$tracker.Disconnected()){throw 'New disconnect was suppressed'}
+if([KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000000) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000001) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(10,0)){throw 'Power/time gap detection regression'}
+Write-Host 'Recovery/reconnect deduplication, flapping and power gap checks passed (synthetic state).'
+
+# Exercise the real installer backup function against a realistic v3.5.4 configuration.
+$installTokens=$null;$installErrors=$null
+$installAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install.ps1'),[ref]$installTokens,[ref]$installErrors)
+$backupFn=$installAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Backup-ExistingSettings'},$true)
+. ([scriptblock]::Create($backupFn.Extent.Text))
+$upgradeDir=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-upgrade-'+[Guid]::NewGuid().ToString('N'))
+$null=New-Item -ItemType Directory -Path $upgradeDir
+try{
+    if(Backup-ExistingSettings $upgradeDir){throw 'Clean installation unexpectedly created backup'}
+    $old=Join-Path $upgradeDir 'settings.json'
+    $sample='{"Internal":"ACPI","External":"USB","ShortcutsEnabled":true,"ShortcutRules":[{"Key":45,"Modifiers":0,"Action":"Clipboard"},{"Key":45,"Modifiers":8,"Action":"Save"}],"ActiveProfile":"p","Profiles":[{"Id":"p","Name":"Personal"}],"Theme":"Dark","Startup":true}'
+    [IO.File]::WriteAllText($old,$sample,[Text.Encoding]::UTF8)
+    $original=(Get-FileHash -LiteralPath $old).Hash
+    $backup1=Backup-ExistingSettings $upgradeDir
+    $backup2=Backup-ExistingSettings $upgradeDir
+    if($backup1 -eq $backup2 -or (Get-FileHash -LiteralPath $backup1).Hash -ne $original -or (Get-FileHash -LiteralPath $backup2).Hash -ne $original -or (Get-FileHash -LiteralPath $old).Hash -ne $original){throw 'Upgrade changed settings or backup bytes'}
+    Write-Host 'Upgrade backup test passed: byte-for-byte original settings preserved, distinct backups.'
+}finally{Remove-Item -LiteralPath $upgradeDir -Recurse -Force}
 
 
 # Function-row calibration validation. No native keyboard hooks are installed by these tests.
@@ -223,14 +251,36 @@ $folder = Join-Path ([IO.Path]::GetTempPath()) ('KeySwitch-ci-png-' + [Guid]::Ne
 $bitmap = New-Object System.Drawing.Bitmap(8,6)
 try {
     $bitmap.SetPixel(0,0,[System.Drawing.Color]::Red)
-    $first = [KeySwitch21.HotkeyWindow]::SavePng($bitmap,$folder)
-    $second = [KeySwitch21.HotkeyWindow]::SavePng($bitmap,$folder)
+    $first = [KeySwitch21.HotkeyWindow]::DeliverCapture($bitmap,$true,$folder)
+    $second = [KeySwitch21.HotkeyWindow]::DeliverCapture($bitmap,$true,$folder)
     if ($first -eq $second -or !(Test-Path -LiteralPath $first) -or !(Test-Path -LiteralPath $second)) { throw 'Screenshot files missing or overwritten' }
-    $check = [System.Drawing.Image]::FromFile($first)
+    $check = New-Object System.Drawing.Bitmap($first)
     try {
-        if ($check.Width -ne 8 -or $check.Height -ne 6 -or $check.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid) { throw 'Invalid PNG output' }
+        if ($check.Width -ne 8 -or $check.Height -ne 6 -or $check.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid -or $check.GetPixel(0,0).ToArgb() -ne [System.Drawing.Color]::Red.ToArgb()) { throw 'Invalid PNG output' }
     } finally { $check.Dispose() }
-    Write-Host 'PNG save test passed.'
+    Write-Host 'PNG delivery and decoded pixel test passed.'
+    # The CI runner is isolated; test the same clipboard writer used by real captures.
+    # Non-interactive hosts may have no accessible clipboard; distinguish that explicitly.
+    if([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'){
+        Write-Host 'SKIP: clipboard test requires STA desktop.'
+    }else{
+        $clipboardAvailable=$true
+        try{[void][Windows.Forms.Clipboard]::GetDataObject()}catch [Runtime.InteropServices.ExternalException]{$clipboardAvailable=$false}
+        if(!$clipboardAvailable){Write-Host 'SKIP: runner clipboard inaccessible.'}
+        else{
+            try{
+                [void][KeySwitch21.HotkeyWindow]::DeliverCapture($bitmap,$false,$null)
+                $image=[Windows.Forms.Clipboard]::GetImage()
+                if(!$image){throw 'Clipboard image missing'}
+                try{
+                    $copy=New-Object Drawing.Bitmap($image)
+                    try{if($copy.Width -ne 8 -or $copy.Height -ne 6 -or $copy.GetPixel(0,0).ToArgb() -ne [Drawing.Color]::Red.ToArgb()){throw 'Clipboard bitmap differs'}}finally{$copy.Dispose()}
+                }finally{$image.Dispose()}
+                Write-Host 'Windows clipboard delivery/readback passed (synthetic image).'
+            }catch [Runtime.InteropServices.ExternalException]{Write-Host "SKIP: runner clipboard access denied/busy: $($_.Exception.Message)"}
+            finally{try{[Windows.Forms.Clipboard]::Clear()}catch{}}
+        }
+    }
 } finally {
     $bitmap.Dispose()
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue

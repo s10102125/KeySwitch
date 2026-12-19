@@ -8,9 +8,22 @@ if(!([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principa
   exit
 }
 Add-Type -AssemblyName System.Windows.Forms
-function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 3.5.4','OK',$kind) | Out-Null}
+# Upgrade backup is byte-for-byte, written before any program files are replaced.
+function Backup-ExistingSettings([string]$directory){
+  $source=Join-Path $directory 'settings.json'
+  if(!(Test-Path -LiteralPath $source)){return}
+  if((Get-Item -LiteralPath $source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '設定檔為連結，已停止更新。'}
+  $folder=Join-Path $directory 'settings-backups'
+  if(!(Test-Path -LiteralPath $folder)){[void](New-Item -ItemType Directory -Path $folder)}
+  if((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '備份資料夾為連結，已停止更新。'}
+  $target=Join-Path $folder ('settings-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N')+'.json')
+  [IO.File]::Copy($source,$target,$false)
+  if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw '升級備份驗證失敗，舊設定保留。'}
+  return $target
+}
+function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 3.6.0','OK',$kind) | Out-Null}
 try{
-  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 3.5.4？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 3.5.4','YesNo','Question') -ne 'Yes'){exit}
+  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 3.6.0？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 3.6.0','YesNo','Question') -ne 'Yes'){exit}
   try{
     $running=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1')
     $running.Dispose()
@@ -23,6 +36,7 @@ try{
     $target=Join-Path $dir $name
     if((Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "安裝檔案為連結：$name"}
   }
+  $null=Backup-ExistingSettings $dir
   # Compile into an administrator-protected folder. Never launch the earlier custom PE.
   $candidates=@(
     (Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
@@ -52,7 +66,7 @@ try{
   if($compiled){
     # Check the compiled file is a managed .NET assembly before installing it.
     $name=[Reflection.AssemblyName]::GetAssemblyName($stage)
-    if($name.Version.ToString() -ne '3.5.4.0'){throw '編譯後版本檢查失敗。'}
+    if($name.Version.ToString() -ne '3.6.0.0'){throw '編譯後版本檢查失敗。'}
     Move-Item -LiteralPath $stage -Destination (Join-Path $dir 'KeySwitch.exe') -Force
   }else{
     if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}
@@ -76,7 +90,7 @@ try{
   $uninstall='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KeySwitch'
   $null=New-Item -Path $uninstall -Force
   $uninstallCommand=if($compiled){'"'+(Join-Path $dir 'KeySwitch.exe')+'" --uninstall'}else{'"'+$ps+'" -NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $dir 'KeySwitch.ps1')+'" -Uninstall'}
-  foreach($property in @{DisplayName='LAYR';DisplayVersion='3.5.4 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
+  foreach($property in @{DisplayName='LAYR';DisplayVersion='3.6.0 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
     $null=New-ItemProperty -Path $uninstall -Name $property.Key -Value $property.Value -PropertyType String -Force
   }
   $null=New-ItemProperty -Path $uninstall -Name 'NoModify' -Value 1 -PropertyType DWord -Force

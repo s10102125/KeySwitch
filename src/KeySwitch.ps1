@@ -201,7 +201,7 @@ if($Install){
 if(!(Test-Path -LiteralPath $dir)){Write-Host '請先安裝 LAYR。';exit 1}
 if($Recover -or $BootRecover){
   try{
-    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽、功能列反轉及進階快捷鍵復原要求。請等候數秒；若未恢復，退出 LAYR 或重新開機。'}
+    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽及所有自訂快捷鍵的復原要求。請等候數秒；若未恢復，退出 LAYR 或重新開機。'}
     elseif(Test-Path -LiteralPath $journal){Stop-Auto}
   }catch{Log "Recovery failed: $_"; if($Recover){Notice "恢復未確認：$_" 'Error'};exit 1}
   exit
@@ -269,6 +269,9 @@ if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Membe
 foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
+if(Test-Path -LiteralPath $fnPause){
+  $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
+}
 $script:armed=$false
 $script:baseline=$null
 $script:filter=$null
@@ -278,7 +281,7 @@ $script:closing=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.5.4 Beta | 鍵盤管理'
+$f.Text='LAYR 3.6.0 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -325,7 +328,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.5.4 Beta' 627 26 125 26
+$ver=Label '3.6.0 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -371,7 +374,8 @@ $mStudio=$menu.Items.Add('Keyboard Studio')
 $mFn=$menu.Items.Add('功能列設定')
 $mFnOff=$menu.Items.Add('暫停功能列反轉')
 $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
-$mStop=$menu.Items.Add('緊急恢復／暫停')
+$mStop=$menu.Items.Add('緊急恢復／一鍵暫停全部')
+$mBackup=$menu.Items.Add('匯出完整設定備份…')
 $mExit=$menu.Items.Add('恢復並離開')
 $tip.ContextMenuStrip=$menu
 function State([string]$s){$status.Text=$s;Log $s}
@@ -455,6 +459,8 @@ function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyCon
 $script:shotHelper=$null
 $script:deviceWatch=$null
 $script:lastDeviceSerial=0
+$script:lastPowerSerial=0
+$script:lastShortcutWarning=''
 $script:shotWanted=-1
 $script:shotTask=$null
 $script:shotTaskId=''
@@ -494,7 +500,8 @@ namespace KeySwitch21 {
     [DllImport("user32.dll",SetLastError=true)]
     static extern bool UnregisterDeviceNotification(IntPtr registration);
     IntPtr usb,keyboard;
-    int serial;
+    int serial,powerSerial;
+    public int PowerSerial { get { return powerSerial; } }
     public int Serial { get { return serial; } }
     public bool Registered { get { return usb!=IntPtr.Zero||keyboard!=IntPtr.Zero; } }
     public DeviceWatch() {
@@ -512,7 +519,7 @@ namespace KeySwitch21 {
         int p=m.WParam.ToInt32();
         if((m.Msg==WM_DEVICECHANGE&&(p==7||p==0x8000||p==0x8003||p==0x8004))||
            (m.Msg==WM_POWERBROADCAST&&(p==4||p==7||p==0x12))) {
-          unchecked { serial++; }
+          unchecked { serial++; if(m.Msg==WM_POWERBROADCAST)powerSerial++; }
         }
       }
       base.WndProc(ref m);
@@ -1257,6 +1264,14 @@ namespace KeySwitch21 {
         feedback.PresentStatus(category,title,message);return true;
       }catch{return false;}
     }
+    // Shared delivery path for actual screenshots and isolated synthetic-image tests.
+    public static string DeliverCapture(Bitmap image,bool save,string folder) {
+      if(save)return SavePng(image,folder);
+      for(int i=0;;i++){
+        try { Clipboard.SetImage(image);return null; }
+        catch(ExternalException){if(i>=3)throw;System.Threading.Thread.Sleep(35);}
+      }
+    }
     public static bool Capture() { return CaptureCore(false); }
     public static bool SaveCapture() { return CaptureCore(true); }
     static bool CaptureCore(bool save) {
@@ -1282,8 +1297,8 @@ namespace KeySwitch21 {
           if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);
         }
         // Only a user-triggered action captures the screen. No network transfer.
-        if(save) LastSavedPath=SavePng(image,ScreenshotsFolder());
-        else Clipboard.SetImage(image);
+        string path=DeliverCapture(image,save,save?ScreenshotsFolder():null);
+        if(save)LastSavedPath=path;
         ShowCaptureFeedback(true,save);
         return true;
       } catch(Exception e) {
@@ -1417,14 +1432,21 @@ function Render-Rules{
 }
 function Update-Shot([switch]$Force){
   if(!$script:shotHelper){$shotStatus.Text='快捷鍵元件不可用。';return}
-  if($script:shortcutEditing){return}
   try{
+    # The standalone emergency command must stop ALL custom input, even during editing.
+    if(Test-Path -LiteralPath $fnPause){
+      if($script:shotWanted -ne -2){$script:shotHelper.Stop();$script:shotWanted=-2}
+      if($script:cfg.ShortcutsEnabled -or $script:cfg.FunctionRowsEnabled -or $script:cfg.AdvancedEnabled -or $script:cfg.AutoProfile){
+        $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
+        Save-Config
+      }
+      $shotStatus.Text='所有自訂快捷鍵已安全暫停；規則仍保留。'
+      return
+    }
+    if($script:shortcutEditing){return}
     [KeySwitch21.ShortcutRule[]]$rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
     if(!$script:cfg.ShortcutsEnabled){[KeySwitch21.ShortcutRule[]]$rules=@()}
     [KeySwitch21.FunctionRowRule[]]$fnRules=@()
-    if(($script:cfg.FunctionRowsEnabled -or $script:cfg.AdvancedEnabled -or $script:cfg.AutoProfile) -and (Test-Path -LiteralPath $fnPause)){
-      $script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;$script:shotWanted=-1;Save-Config
-    }
     if($script:cfg.FunctionRowsEnabled){$fnRules=@(Get-FunctionRows $script:cfg.FunctionRows)}
     [KeySwitch21.AdvancedRule[]]$advRules=@()
     if($script:cfg.AdvancedEnabled){$advRules=@(Get-AdvancedRules $script:cfg.AdvancedRules)}
@@ -1459,10 +1481,16 @@ function Update-Shot([switch]$Force){
     if(!$Force -and $script:shotWanted -eq $wanted){if($requested){$script:shotHelper.FunctionHeartbeat()};return}
     $script:shotWanted=$wanted
     if(!$requested){$script:shotHelper.Stop();$shotStatus.Text=if($waiting){'指定外接鍵盤未連接，快捷鍵已暫停。'}else{'快捷鍵已關閉。'};return}
-    [void]$script:shotHelper.ActivateRules($rules)
-    if($fnRules.Count -gt 0){[void]$script:shotHelper.ActivateFunctionRows($fnRules,$rules)}
-    if($advRules.Count -gt 0){[void]$script:shotHelper.ActivateAdvanced($advRules,$rules,$fnRules)}
+    $ok=$script:shotHelper.ActivateRules($rules)
+    if($fnRules.Count -gt 0){$fnOK=$script:shotHelper.ActivateFunctionRows($fnRules,$rules);$ok=$ok -and $fnOK}
+    if($advRules.Count -gt 0){$advOK=$script:shotHelper.ActivateAdvanced($advRules,$rules,$fnRules);$ok=$ok -and $advOK}
     $shotStatus.Text=$script:shotHelper.LastReport
+    if(!$ok -or $script:shotHelper.AdvancedReport -match '[1-9][0-9]* unavailable'){
+      if($script:lastShortcutWarning -ne $shotStatus.Text){
+        $script:lastShortcutWarning=$shotStatus.Text
+        $tip.ShowBalloonTip(5000,'LAYR 快捷鍵衝突或啟用失敗',$shotStatus.Text,[Windows.Forms.ToolTipIcon]::Warning)
+      }
+    }else{$script:lastShortcutWarning='' }
   }catch{
     $script:shotHelper.Stop();$script:shotWanted=-1
     $shotStatus.Text='無法確認快捷鍵或外接鍵盤狀態，已暫停快捷鍵。'
@@ -1538,6 +1566,7 @@ $shotApply.Add_Click({
       elseif(Safe-Id $script:cfg.External){$id=$script:cfg.External}
       if(!(Safe-Id $id)){throw '請先選擇外接 USB／藍牙鍵盤，或取消連線限定。'}
     }
+    if($shotEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
     $script:cfg.ShortcutRules=@($rules);$script:cfg.ShortcutsEnabled=$shotEnabled.Checked
     $script:cfg.ShotOnlyUSB=$shotOnly.Checked;$script:cfg.ShotReceiver=$id
     Save-Config
@@ -1561,7 +1590,7 @@ $mScreenshots.Add_Click({
   }catch{Notice "無法開啟截圖資料夾：$($_.Exception.Message)" 'Error'}
 })
 $mShotOff.Add_Click({
-  try{$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
+  try{Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII;$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
 foreach($c in $shotForm.Controls){
   if($c -isnot [Windows.Forms.Button]){$c.ForeColor=$ink}
@@ -1904,6 +1933,7 @@ function Apply-CapturePair([string]$mode){
     if($conflicts.Count -gt 0 -and [Windows.Forms.MessageBox]::Show('要替換既有 Ins 或 Win + Ins 規則嗎？其餘規則會保留。','LAYR','YesNo','Question') -ne 'Yes'){return}
     $next=@(New-CapturePair $normal $mode)
     Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+    if(Test-Path -LiteralPath $fnPause){Remove-Item -LiteralPath $fnPause -Force}
     $script:cfg.ShortcutRules=$next;$script:cfg.ShortcutsEnabled=$true
     Save-Config;Refresh-Visual;$studioStatus.Text=if($mode -eq 'Snip'){L 'Ins 開啟剪取工具／Win + Ins 儲存全螢幕；完成後生效。' 'Ins opens Snipping Tool; Win + Ins saves full screen.'}else{L '已設定 Ins 複製／Win + Ins 儲存；完成後生效。' 'Ins copies; Win + Ins saves. Close Studio to apply.'}
   }catch{$studioStatus.Text=$_.Exception.Message}
@@ -1918,8 +1948,11 @@ $vSave.Add_Click({
   try{
     if(!$vCapture.CapturedKey){throw 'Select or capture a key first.'}
     $r=New-Object KeySwitch21.ShortcutRule;$r.Key=$vCapture.CapturedKey;$r.Modifiers=$vCapture.CapturedModifiers;$r.Action=$script:shortcutActions[[string]$vActions.SelectedItem]
+    $old=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {$_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers})
+    if($old.Count -gt 0 -and $old[0].Action -ne $r.Action -and [Windows.Forms.MessageBox]::Show((L '此組合已配對其他功能，確定替換？' 'This combination already has an action. Replace it?'),'LAYR','YesNo','Question') -ne 'Yes'){return}
     $next=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {!($_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers)});$next+=$r
     Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+    if($vEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
     $script:cfg.ShortcutRules=@($next);$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config;Refresh-Visual;$studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
@@ -1932,7 +1965,9 @@ $vRemove.Add_Click({
   $list=@(Get-ShortcutRules $script:cfg.ShortcutRules);$script:cfg.ShortcutRules=@(for($i=0;$i -lt $list.Count;$i++){if($i -ne $idx){$list[$i]}})
   Save-Config;Refresh-Visual
 })
-$vEnabled.Add_Click({$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config})
+$vEnabled.Add_Click({
+  try{if($vEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force};$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config}catch{$studioStatus.Text=$_.Exception.Message}
+})
 $vFn.Add_Click({
   # Keep Studio's editing boundary across the nested modal.
   try{Open-FunctionRows}finally{$script:shortcutEditing=$true;if($script:shotHelper){$script:shotHelper.Stop()};Refresh-Visual}
@@ -2107,7 +2142,7 @@ $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
 $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
 $sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.5.4 Beta' 18 301 808 44
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.6.0 Beta' 18 301 808 44
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
 $sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2118,7 +2153,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.5.4 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.6.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null
 function Start-ReleaseCheck{
@@ -2144,7 +2179,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.5.4'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.6.0'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })
@@ -2293,7 +2328,10 @@ Update-Shot -Force
 
 
 function Pause-UI([switch]$All){
+  # Stop the filter before any potentially failing file or configuration operation.
+  if($script:filter){$script:filter.RequestStop()}
   if($All){
+    try{Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII}catch{Log "Pause marker: $_"}
     $script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
     if($script:shotHelper){$script:shotHelper.Stop()}
     $script:cfg.ShortcutsEnabled=$false
@@ -2310,7 +2348,7 @@ function Pause-UI([switch]$All){
     Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII
     if(Test-Path -LiteralPath $journal){Stop-Auto}
     Save-Config
-    if($All){State '已要求解除輸入屏蔽，功能列反轉已暫停。'}else{State '已要求解除輸入屏蔽。'}
+    if($All){State '已要求解除輸入屏蔽；全部自訂快捷鍵已暫停，規則仍保留。'}else{State '已要求解除輸入屏蔽。'}
   }catch{State "恢復未確認：$($_.Exception.Message)";Show-Window}
 }
 function Show-FilterNotice{
@@ -2326,6 +2364,10 @@ function Show-FilterNotice{
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=120
 $timer.Add_Tick({
+  if($script:deviceWatch -and $script:deviceWatch.PowerSerial -ne $script:lastPowerSerial){
+    $script:lastPowerSerial=$script:deviceWatch.PowerSerial
+    if($script:filter){$script:filter.RequestPowerPause();$script:armed=$false;$script:cfg.Armed=$false}
+  }
   if($script:deviceWatch -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial){
     $script:lastDeviceSerial=$script:deviceWatch.Serial
     if($script:btAvailable){Invalidate-Bluetooth}
@@ -2400,6 +2442,19 @@ $bStop.Add_Click({Pause-UI -All})
 $mStop.Add_Click({Pause-UI -All})
 $bHide.Add_Click({$f.Hide()})
 $mOpen.Add_Click({Show-Window})
+$mBackup.Add_Click({
+  $dialog=New-Object Windows.Forms.SaveFileDialog
+  try{
+    $dialog.Title='匯出完整設定（含裝置識別、快捷文字及路徑；請勿公開分享）'
+    $dialog.Filter='JSON (*.json)|*.json';$dialog.FileName=('LAYR-settings-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.json')
+    if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return}
+    if([IO.Path]::GetFullPath($dialog.FileName) -eq [IO.Path]::GetFullPath($config)){throw '請選擇設定檔以外的位置。'}
+    Save-Config
+    [IO.File]::Copy($config,$dialog.FileName,$true)
+    if((Get-FileHash -LiteralPath $config).Hash -ne (Get-FileHash -LiteralPath $dialog.FileName).Hash){throw '備份驗證失敗。'}
+    Notice '完整設定已匯出並核對。請妥善保存，勿公開分享。'
+  }catch{Notice "匯出失敗：$($_.Exception.Message)" 'Error'}finally{$dialog.Dispose()}
+})
 $tip.Add_DoubleClick({Show-Window})
 $mExit.Add_Click({
   Pause-UI
