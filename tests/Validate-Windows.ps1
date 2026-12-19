@@ -134,13 +134,14 @@ $lockFn=$installAst.Find({param($node) $node -is [System.Management.Automation.L
 . ([scriptblock]::Create($lockFn.Extent.Text))
 $lockName='Local\LAYR-test-'+[Guid]::NewGuid().ToString('N')
 $lock=Enter-InstallLock $lockName
-$competing=[PowerShell]::Create()
-$runspace=[RunspaceFactory]::CreateRunspace();$runspace.ThreadOptions='UseNewThread';$runspace.Open();$competing.Runspace=$runspace
 try{
-    $null=$competing.AddScript("param(`$name)`n"+$lockFn.Extent.Text+"`n"+'try{$m=Enter-InstallLock $name;$m.ReleaseMutex();$m.Dispose();"acquired"}catch{"blocked"}').AddArgument($lockName)
-    $result=@($competing.Invoke())
-    if($competing.HadErrors -or $result.Count -ne 1 -or [string]$result[0] -ne 'blocked'){throw 'Concurrent installer was not rejected'}
-}finally{$competing.Dispose();$runspace.Dispose();$lock.ReleaseMutex();$lock.Dispose()}
+    # A separate Windows process has independent mutex ownership. Exit 42 only for the expected contention error.
+    $child=$lockFn.Extent.Text+"`n"+'$ErrorActionPreference="Stop";try{$m=Enter-InstallLock "'+$lockName+'";$m.ReleaseMutex();$m.Dispose();exit 2}catch{if($_.Exception.Message -like "LAYR *"){exit 42};Write-Host $_.Exception.Message;exit 3}'
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($child))
+    $powershellExe=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $powershellExe -NoProfile -NonInteractive -EncodedCommand $encoded
+    if($LASTEXITCODE -ne 42){throw "Concurrent installer was not rejected as expected (child exit $LASTEXITCODE)"}
+}finally{$lock.ReleaseMutex();$lock.Dispose()}
 $after=Enter-InstallLock $lockName
 $after.ReleaseMutex();$after.Dispose()
 Write-Host 'Installation mutual exclusion and release passed (isolated named mutex, no files installed).'
