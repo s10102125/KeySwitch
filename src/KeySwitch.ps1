@@ -108,6 +108,10 @@ if(!$Install -and !$Recover -and !$BootRecover -and !$Uninstall -and $WatchPid -
   $uiMutex=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
   try{$uiHeld=$uiMutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$uiHeld=$true}
   if(!$uiHeld){$uiMutex.Dispose();exit}
+  if(Test-Path -LiteralPath (Join-Path $dir 'install-in-progress.flag')){
+    Notice 'LAYR 更新尚未完成。為防止不完整元件執行，暫不啟動快捷鍵及屏蔽。請重新執行官方安裝程式；緊急恢復仍可由開始功能表開啟。' 'Warning'
+    $uiMutex.ReleaseMutex();$uiMutex.Dispose();exit 1
+  }
 }
 # Inventory reads only. Native SetupAPI avoids a WMI query for every parent.
 $script:probeReady=$false
@@ -238,7 +242,7 @@ if($Uninstall){
     }
     if((Test-Path $folder) -and !(Get-ChildItem -LiteralPath $folder -Force)){Remove-Item -LiteralPath $folder -Force}
     Notice '已停止自動切換、移除開機排程與開始功能表捷徑。第三方 Interception 驅動需使用 DriverRemove.cmd 另外移除。'
-    foreach($name in @('KeySwitch.exe','KeySwitch.ico','LAYR-logo.png','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','function-paused.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
+    foreach($name in @('KeySwitch.exe','KeySwitch.ico','LAYR-logo.png','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','function-paused.flag','install-in-progress.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
       Remove-Item -LiteralPath (Join-Path $dir $name) -Force -ErrorAction SilentlyContinue
     }
     if((Test-Path $dir) -and !(Get-ChildItem -LiteralPath $dir -Force)){Remove-Item -LiteralPath $dir -Force}
@@ -303,7 +307,7 @@ $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.2 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.3 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -350,7 +354,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.2 Beta' 627 26 125 26
+$ver=Label '3.8.3 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -488,6 +492,8 @@ $script:deviceWatch=$null
 $script:lastDeviceSerial=0
 $script:lastPowerSerial=0
 $script:lastShortcutWarning=''
+$script:lastAdvancedWarning=''
+$script:shotActivationFailed=$false
 $script:shotWanted=-1
 $script:shotTask=$null
 $script:shotTaskId=''
@@ -990,6 +996,7 @@ namespace KeySwitch21 {
     string advancedSignature="";
     long advancedHeartbeat=Stopwatch.GetTimestamp();
     public string AdvancedReport{get;private set;}
+    public bool AdvancedRegistrationFailed{get;private set;}
     public int AdvancedCount{get{return advancedActive.Count;}}
     const int AdvancedBase=0x5200;
     static long ClockMs(){return (long)(Stopwatch.GetTimestamp()*1000.0/Stopwatch.Frequency);}
@@ -1028,7 +1035,7 @@ namespace KeySwitch21 {
       advancedActive.Clear();pendingAction=null;advancedSignature="";
     }
     void StopAdvanced(){
-      ClearAdvancedRegistration();advancedRules=new AdvancedRule[0];AdvancedReport="";currentScopeWindow=IntPtr.Zero;activeScope="";
+      ClearAdvancedRegistration();advancedRules=new AdvancedRule[0];AdvancedReport="";AdvancedRegistrationFailed=false;currentScopeWindow=IntPtr.Zero;activeScope="";
       if(gestureTimer!=null)gestureTimer.Stop();
     }
     public bool ActivateAdvanced(AdvancedRule[] rows,ShortcutRule[] shortcuts,FunctionRowRule[] fn){
@@ -1038,7 +1045,7 @@ namespace KeySwitch21 {
       advancedRules=rows;
       if(rows.Length==0)return true;
       advancedHeartbeat=Stopwatch.GetTimestamp();
-      RefreshAdvanced();gestureTimer.Start();LastReport+="; "+AdvancedReport;return true;
+      RefreshAdvanced();gestureTimer.Start();LastReport+="; "+AdvancedReport;return !AdvancedRegistrationFailed;
     }
     void RefreshAdvanced(){
       if(advancedRules.Length==0)return;
@@ -1049,12 +1056,18 @@ namespace KeySwitch21 {
       string signature=String.Join(",",picked.ConvertAll(i=>i.ToString(CultureInfo.InvariantCulture)).ToArray());
       if(signature==advancedSignature)return;
       ClearAdvancedRegistration();advancedSignature=signature;
-      int failures=0;
+      var failures=new List<string>();
       foreach(int i in picked){
         var r=advancedRules[i];int id=AdvancedBase+i;
-        if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))advancedActive.Add(id,new ActiveGesture{Rule=r});else failures++;
+        if(RegisterHotKey(Handle,id,MOD_NOREPEAT|r.Modifiers,r.Key))advancedActive.Add(id,new ActiveGesture{Rule=r});
+        else failures.Add(Describe(r.Key,r.Modifiers));
       }
-      AdvancedReport=String.Format("Advanced: {0} active, {1} unavailable",advancedActive.Count,failures);
+      AdvancedRegistrationFailed=failures.Count>0;
+      // A scope is a complete set. On collision release every registration in that scope.
+      // Keep the signature to avoid re-registering every 50 ms; a new scope or explicit reapply can retry.
+      if(AdvancedRegistrationFailed){ClearAdvancedRegistration();advancedSignature=signature;}
+      AdvancedReport=String.Format("Advanced: {0} active, {1} unavailable",advancedActive.Count,failures.Count);
+      if(AdvancedRegistrationFailed)AdvancedReport+="; scope paused: "+String.Join(", ",failures.ToArray());
     }
     static bool Held(uint key,uint mods){
       if(GetAsyncKeyState((int)key)>=0)return false;
@@ -1507,6 +1520,20 @@ function Invalidate-ShotProof{
   $script:shotConnected=$false;$script:shotLastChecked=0L
   $script:shotBluetoothContainer=[Guid]::Empty;$script:shotTaskId=''
 }
+# Treat initial activation as one transaction; do not silently leave half a configuration intercepting input.
+function Activate-ShortcutSet($helper,$normal,$rows,$advanced){
+  try{
+    $ok=$helper.ActivateRules($normal)
+    if($ok -and @($rows).Count -gt 0){$ok=$helper.ActivateFunctionRows($rows,$normal)}
+    if($ok -and @($advanced).Count -gt 0){$ok=$helper.ActivateAdvanced($advanced,$normal,$rows)}
+    $report=[string]$helper.LastReport
+    if(!$ok){$helper.Stop();return [pscustomobject]@{OK=$false;Report=('快捷鍵整組已暫停：'+$report+'；請排除衝突後重新套用。')}}
+    return [pscustomobject]@{OK=$true;Report=$report}
+  }catch{
+    $helper.Stop()
+    return [pscustomobject]@{OK=$false;Report=('快捷鍵整組已暫停：'+$_.Exception.Message)}
+  }
+}
 function Update-Shot([switch]$Force){
   if(!$script:shotHelper){$shotStatus.Text='快捷鍵元件不可用。';return}
   try{
@@ -1568,14 +1595,29 @@ function Update-Shot([switch]$Force){
       if(!(Safe-Id $id) -or !$script:shotConnected -or $age -gt 2500){$requested=$false;$waiting=$true}
     }
     $wanted=if($requested){1}elseif($waiting){2}else{0}
-    if(!$Force -and $script:shotWanted -eq $wanted){if($requested){$script:shotHelper.FunctionHeartbeat()};return}
+    if(!$Force -and $script:shotWanted -eq $wanted){
+      if($requested -and !$script:shotActivationFailed){
+        $script:shotHelper.FunctionHeartbeat()
+        if($script:shotHelper.AdvancedRegistrationFailed){
+          $scopeReport=[string]$script:shotHelper.AdvancedReport
+          $shotStatus.Text='目前應用程式的進階快捷鍵已暫停：'+$scopeReport
+          if($script:lastAdvancedWarning -ne $scopeReport){
+            $script:lastAdvancedWarning=$scopeReport
+            $tip.ShowBalloonTip(5000,'LAYR 進階快捷鍵衝突',$shotStatus.Text,[Windows.Forms.ToolTipIcon]::Warning)
+          }
+        }elseif($shotStatus.Text -like '目前應用程式的進階快捷鍵已暫停：*'){
+          $shotStatus.Text='一般快捷鍵及功能列依設定啟用；'+$script:shotHelper.AdvancedReport
+        }
+      }
+      return
+    }
     $script:shotWanted=$wanted
     if(!$requested){$script:shotHelper.Stop();$shotStatus.Text=if($waiting){'指定外接鍵盤未連接，快捷鍵已暫停。'}else{'快捷鍵已關閉。'};return}
-    $ok=$script:shotHelper.ActivateRules($rules)
-    if($fnRules.Count -gt 0){$fnOK=$script:shotHelper.ActivateFunctionRows($fnRules,$rules);$ok=$ok -and $fnOK}
-    if($advRules.Count -gt 0){$advOK=$script:shotHelper.ActivateAdvanced($advRules,$rules,$fnRules);$ok=$ok -and $advOK}
-    $shotStatus.Text=$script:shotHelper.LastReport
-    if(!$ok -or $script:shotHelper.AdvancedReport -match '[1-9][0-9]* unavailable'){
+    $activation=Activate-ShortcutSet $script:shotHelper $rules $fnRules $advRules
+    $script:shotActivationFailed=!$activation.OK
+    $script:lastAdvancedWarning=''
+    $shotStatus.Text=$activation.Report
+    if(!$activation.OK){
       if($script:lastShortcutWarning -ne $shotStatus.Text){
         $script:lastShortcutWarning=$shotStatus.Text
         $tip.ShowBalloonTip(5000,'LAYR 快捷鍵衝突或啟用失敗',$shotStatus.Text,[Windows.Forms.ToolTipIcon]::Warning)
@@ -2397,7 +2439,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.2 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.3 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 99 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2408,7 +2450,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.8.2 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.8.3 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null;$script:availableRelease=$null
 function Start-ReleaseCheck{
@@ -2453,7 +2495,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.2'){
+    if($latest -gt [version]'3.8.3'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

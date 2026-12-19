@@ -23,12 +23,15 @@ $installerHash='E137863A79DA797F08E7A137280FF2A123809044A888FD75CE9C973198915ABE
 $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'KeySwitch'
 $destInstaller=Join-Path $dir 'InterceptionInstaller.exe'
 $destDll=Join-Path $dir 'interception.dll'
-$temp=$null
+$temp=$null;$driverLock=$null;$driverHeld=$false
 try{
   # Never change memory integrity, Secure Boot, test signing, or antivirus.
-  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 LAYR 3.8.2。'}
+  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 LAYR 3.8.3。'}
   if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '不安全的安裝目錄。'}
-  try{$m=[Threading.Mutex]::OpenExisting('Global\KeySwitch.UI.v1');$m.Dispose();throw '請先用系統匣「恢復並離開」退出 LAYR。'}catch [Threading.WaitHandleCannotBeOpenedException]{}
+  $driverLock=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
+  try{$driverHeld=$driverLock.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$driverHeld=$true}
+  if(!$driverHeld){throw '請先用系統匣「恢復並離開」退出 LAYR，並等候其他安裝程序完成。'}
+  if(!$Remove -and (Test-Path -LiteralPath (Join-Path $dir 'install-in-progress.flag'))){throw '請先完成 LAYR 安裝，再選擇是否安裝驅動。'}
   foreach($file in @($destInstaller,$destDll)){
     if((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw '安裝檔案為連結，拒絕操作。'}
   }
@@ -76,4 +79,7 @@ try{
   if($p.ExitCode -ne 0){throw "官方安裝程式傳回 $($p.ExitCode)。若有部分安裝，請使用 DriverRemove.cmd。"}
   Notice '已執行官方驅動安裝程式。請確認沒有錯誤後儲存工作、手動重新開機。重新開機後才開啟 LAYR 測試。'
 }catch{Notice "驅動操作停止：$($_.Exception.Message)" 'Error';exit 1}
-finally{if($temp -and (Test-Path -LiteralPath $temp)){Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue}}
+finally{
+  if($temp -and (Test-Path -LiteralPath $temp)){Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue}
+  if($driverLock){if($driverHeld){$driverLock.ReleaseMutex()};$driverLock.Dispose()}
+}

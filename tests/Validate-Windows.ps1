@@ -146,6 +146,72 @@ $after=Enter-InstallLock $lockName
 $after.ReleaseMutex();$after.Dispose()
 Write-Host 'Installation mutual exclusion and release passed (isolated named mutex, no files installed).'
 
+# Exercise real staged publication and rollback against a disposable directory, never Program Files.
+& {
+    foreach($name in @('Program-FileNames','Assert-RegularFile','Copy-VerifiedFile','Replace-ProgramFile','Restore-ProgramFiles','Publish-ProgramFiles')){
+        $definition=$installAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $root=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-publish-'+[Guid]::NewGuid().ToString('N'))
+    $null=New-Item -ItemType Directory -Path $root
+    try{
+        $names=@(Program-FileNames)
+        foreach($name in $names){[IO.File]::WriteAllText((Join-Path $root $name),"old:$name")}
+        $settings=Join-Path $root 'settings.json';$driver=Join-Path $root 'interception.dll'
+        [IO.File]::WriteAllText($settings,'settings-preserved');[IO.File]::WriteAllText($driver,'driver-preserved')
+        $marker=Join-Path $root 'install-in-progress.flag'
+        foreach($scenario in @('missing','locked','success')){
+            $stage=Join-Path $root ('stage-'+$scenario);$null=New-Item -ItemType Directory -Path $stage
+            $payload=Join-Path $stage 'payload';$null=New-Item -ItemType Directory -Path $payload
+            $null=New-Item -ItemType Directory -Path (Join-Path $stage 'previous')
+            foreach($name in $names){[IO.File]::WriteAllText((Join-Path $payload $name),"new:$name")}
+            $locked=$null;$failed=$false;$expected='old'
+            try{
+                if($scenario -eq 'missing'){Remove-Item -LiteralPath (Join-Path $payload 'Guide.txt')}
+                if($scenario -eq 'locked'){
+                    # The main script is published first; the next file is readable but cannot be replaced.
+                    $locked=[IO.File]::Open((Join-Path $root 'DeviceProbe.cs'),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+                }
+                try{Publish-ProgramFiles $root $stage}catch{$failed=$true;if($scenario -eq 'success'){throw};if($scenario -eq 'locked' -and $_.Exception.Message -notmatch '已還原'){throw 'File lock did not exercise verified rollback'}}
+                if($scenario -eq 'success'){
+                    if($failed -or !(Test-Path -LiteralPath $marker)){throw 'Successful publication did not hold incomplete-install marker through registration'}
+                    $expected='new';Remove-Item -LiteralPath $marker
+                }elseif(!$failed -or (Test-Path -LiteralPath $marker)){throw 'Failed publication did not restore previous program files safely'}
+            }finally{if($locked){$locked.Dispose()}}
+            foreach($name in $names){if([IO.File]::ReadAllText((Join-Path $root $name)) -ne "${expected}:$name"){throw "Rollback/publication mismatch: $scenario $name"}}
+            if([IO.File]::ReadAllText($settings) -ne 'settings-preserved' -or [IO.File]::ReadAllText($driver) -ne 'driver-preserved'){throw 'Program publication changed settings or driver'}
+        }
+        Write-Host 'Staged file publication, missing payload rejection, locked file rollback and settings/driver isolation passed.'
+    }finally{Remove-Item -LiteralPath $root -Recurse -Force}
+}
+
+# Check the actual all-or-nothing activation orchestrator and a real temporary OS registration collision.
+& {
+    $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+    $definition=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Activate-ShortcutSet'},$true)
+    . ([scriptblock]::Create($definition.Extent.Text))
+    foreach($phase in @('normal','function','advanced','none')){
+        $helper=[pscustomobject]@{Fail=$phase;Normal=0;Fn=0;Adv=0;Stopped=0;LastReport='mock failure'}
+        $helper|Add-Member ScriptMethod ActivateRules {param($r) $this.Normal++;return $this.Fail -ne 'normal'}
+        $helper|Add-Member ScriptMethod ActivateFunctionRows {param($r,$n) $this.Fn++;return $this.Fail -ne 'function'}
+        $helper|Add-Member ScriptMethod ActivateAdvanced {param($r,$n,$f) $this.Adv++;return $this.Fail -ne 'advanced'}
+        $helper|Add-Member ScriptMethod Stop {$this.Stopped++}
+        $outcome=Activate-ShortcutSet $helper @(1) @(2) @(3)
+        if($phase -eq 'none'){if(!$outcome.OK -or $helper.Stopped -ne 0 -or $helper.Adv -ne 1){throw 'Successful activation stopped rules'}}
+        elseif($outcome.OK -or $helper.Stopped -ne 1 -or ($phase -eq 'normal' -and $helper.Fn -ne 0) -or ($phase -eq 'function' -and $helper.Adv -ne 0)){throw "Partial shortcut activation: $phase"}
+    }
+    $owner=New-Object KeySwitch21.HotkeyWindow;$attempt=New-Object KeySwitch21.HotkeyWindow
+    try{
+        # Reserved only briefly on the isolated CI desktop, no hook or action invocation.
+        $held=Rule 119 15 'Mute';$free=Rule 118 15 'Mute'
+        if(!$owner.ActivateRules([KeySwitch21.ShortcutRule[]]@($held))){throw 'Temporary conflict fixture could not register'}
+        $outcome=Activate-ShortcutSet $attempt ([KeySwitch21.ShortcutRule[]]@($free,$held)) @() @()
+        if($outcome.OK -or $attempt.ActiveCount -ne 0){throw 'A partially registered global hotkey was left active'}
+        if(!$attempt.ActivateRules([KeySwitch21.ShortcutRule[]]@($free))){throw 'Released hotkey remained registered'}
+        Write-Host 'Shortcut activation rollback passed (mocked failures plus real temporary OS hotkey collision; no hooks or actions).'
+    }finally{$attempt.Dispose();$owner.Dispose()}
+}
+
 # Verify unreadable settings never get replaced silently and that stale scans cannot re-arm.
 & {
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
