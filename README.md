@@ -10,7 +10,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v3.8.3 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v3.8.4 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -55,12 +55,17 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 初次套用快捷鍵時，只要普通快捷鍵、功能列或進階規則有一組註冊／啟用失敗，就停止本次整組自訂輸入，保留所有設定並顯示原因。切換前景應用程式後若進階規則發生衝突，釋放該範圍的全部進階熱鍵並提醒；普通規則不受影響。排除衝突後可重新套用。
 - 自動化測試涵蓋檔案預檢、鎖定檔案後回滾及設定隔離、競爭熱鍵註冊。完整實機安裝、睡眠與鍵盤仍待驗。
 
+## 3.8.4 相容性與問題回報
+- Keyboard Studio → 設定與診斷 → 唯讀相容性掃描。顯示 HPQ8001 候選數量、健康 USB 鍵盤節點、即時藍牙連線證據狀態；無候選、重複候選或狀態不明不可視為支援。掃描不修改任何裝置，結果是觀察快照而非實機驗證。裝置變更、查詢逾時或報告過期時須重新掃描。
+- 診斷可複製或存為 TXT；只含固定狀態、Windows build 及計數，不含名稱、完整 ID、路徑、原始日誌、快捷文字、截圖或巨集內容。不會自動上傳。分享前仍請審閱。
+- 問題回報、相容性回報及功能建議模板與 [使用支援](SUPPORT.md) 已提供；其他品牌先試用免驅動快捷鍵，不擴大屏蔽範圍。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
-- [LAYR Setup v3.8.3（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.8.3-beta/LAYR-Setup-v3.8.3-x64.exe) — 單一安裝程式。
-- [v3.8.3 ZIP 備用安裝包](downloads/LAYR-v3.8.3-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v3.8.4（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.8.4-beta/LAYR-Setup-v3.8.4-x64.exe) — 單一安裝程式。
+- [v3.8.4 ZIP 備用安裝包](downloads/LAYR-v3.8.4-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -111,7 +116,7 @@ HP Victus 15 是開發者的主要使用裝置，也是修正與回歸測試的�
 1. 開啟「快捷鍵管理」，點按鍵欄，再按想使用的按鍵或組合鍵。
 2. 選擇動作，按「新增」；亦可選取並修改或刪除規則。
 3. 「儲存並套用」後才註冊全域快捷鍵。編輯時暫停原有快捷鍵。
-4. 系統保留／衝突的快捷鍵可能無法註冊；工具會指出失敗項目，其他成功的規則仍可用。為避免誤觸打字，單按一般字母與數字不予註冊。
+4. 系統保留／衝突的快捷鍵可能無法註冊；工具會指出失敗項目，初次套用失敗時整組自訂輸入暫停，保留所有規則；排除衝突後再套用。為避免誤觸打字，單按一般字母與數字不予註冊。
 
 Fn 多由鍵盤韌體處理，Windows 未必能取得原始 Fn。快捷鍵欄可辨識部分 Fn 輸出。即使偵測到多媒體指令，也不代表 Windows 能攔截該組合。
 
@@ -169,6 +174,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 3.8.4 | 唯讀相容性掃描、去識別 TXT 報告、公開問題回報流程 |
 | 3.8.3 | 安裝檔案回滾、未完成安裝安全閘、快捷鍵整組安全暫停 |
 | 3.8.2 | 安裝與執行互斥、連線證據時效、損壞設定安全提示 |
 | 3.8.1 | 修正多鍵盤等待第二次確認的定時檢查競態 |
@@ -204,4 +210,4 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 - [Interception 1.0.1](https://github.com/oblitum/Interception/releases/tag/v1.0.1) — 第三方驅動來源，未包含在本專案下載包。
 - [Interception 已知限制](https://github.com/evilC/AutoHotInterception#known-issues)
 
-如遇到問題，可在 Issues 描述 Windows 版本、硬體型號與錯誤訊息。請遮蔽個人資料及不必要的完整裝置序號。
+如遇到問題，請依 [使用支援](SUPPORT.md) 產生安全診斷，並使用 [GitHub Issues 回報模板](https://github.com/s10102125/KeySwitch/issues/new/choose)。請勿公開原始設定或日誌。

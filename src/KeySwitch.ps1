@@ -307,7 +307,7 @@ $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.3 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.4 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -354,7 +354,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.3 Beta' 627 26 125 26
+$ver=Label '3.8.4 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -2439,19 +2439,89 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.3 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.4 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
-$sDiag=Studio-Text $settingsTab 18 394 808 99 $true;$sDiag.ReadOnly=$true
-$sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
-$sCopy=Studio-Button $settingsTab (L '複製診斷' 'Copy diagnostics') 250 504 180 32
-$sHelp=Studio-Button $settingsTab (L '問題回報' 'Report an issue') 646 504 180 32
+$sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
+$sRefresh=Studio-Button $settingsTab (L '唯讀相容性掃描' 'Scan compatibility') 18 524 206 32
+$sCopy=Studio-Button $settingsTab (L '複製診斷' 'Copy report') 236 524 184 32
+$sExport=Studio-Button $settingsTab (L '匯出 TXT' 'Save report TXT') 432 524 184 32
+$sHelp=Studio-Button $settingsTab (L '問題回報' 'Report an issue') 628 524 198 32
+# Build a strictly allowlisted report from counts and fixed status strings.
+# Device names, IDs, paths, settings values, raw errors and clipboard contents never enter it.
+function Get-InventorySummary($devices,[bool]$bluetoothFresh){
+  $hp=0;$healthyHp=0;$usb=0;$bt=0;$btLive=0;$internal=0;$other=0
+  foreach($device in @($devices)){
+    if(!$device){continue}
+    switch([string]$device.Kind){
+      'Internal' {$internal++;if(Test-HpInternal $device.InstanceId){$hp++;if($device.Problem -eq 0){$healthyHp++}}}
+      'USB' {if($device.Problem -eq 0){$usb++}}
+      'Bluetooth' {$bt++;if($device.Connected){$btLive++}}
+      default {$other++}
+    }
+  }
+  $eligibility=if($hp -eq 0){'No supported HPQ8001 candidate; blocking unavailable'}elseif($hp -ne 1 -or $healthyHp -ne 1){'HPQ8001 ambiguous or not healthy; do not block'}else{'One healthy HPQ8001 candidate; physical safety checks still required'}
+  $btEvidence=if($bluetoothFresh){'fresh, complete'}else{'unknown/incomplete; do not infer absence'}
+  @("Inventory (keyboard device entries, not physical keyboards): internal=$internal; other=$other",
+    "HPQ8001 candidates: $hp healthy: $healthyHp",
+    "Blocking eligibility: $eligibility",
+    "Healthy USB entries: $usb | Bluetooth entries: $bt | positively connected BT entries: $btLive",
+    "Bluetooth evidence: $btEvidence") -join [Environment]::NewLine
+}
+$script:diagTask=$null;$script:diagStarted=0L;$script:diagSerial=0;$script:diagResultAt=0L;$script:diagExpired=$false
+$script:diagInventory='Inventory: not scanned (read-only scan available).'
+function Diagnostic-Serial{if($script:deviceWatch){return [int]$script:deviceWatch.Serial};return -1}
 function Refresh-Diagnostics{
+  if($script:diagResultAt -gt 0 -and ((Observation-AgeMs $script:diagResultAt ([Diagnostics.Stopwatch]::GetTimestamp())) -gt 60000 -or $script:diagSerial -ne (Diagnostic-Serial))){
+    $script:diagResultAt=0L;$script:diagInventory='Inventory: previous observation expired. Scan again.'
+  }
   $build=[Environment]::OSVersion.Version.Build
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
-  $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.8.3 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $externalKind='None'
+  if($ex.SelectedItem -and $ex.SelectedItem.Kind -in @('USB','Bluetooth')){$externalKind=[string]$ex.SelectedItem.Kind}
+  $scopeMode=if($script:cfg.AutoProfile){'Automatic profile'}elseif($script:cfg.ShotOnlyUSB){'External connection required'}else{'Global'}
+  $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
+  $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
+  $sDiag.Text=(@(
+    'LAYR 3.8.4 Beta'
+    ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
+    ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
+    ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
+    "Blocking: $filterState | Shortcut mode: $scopeMode | Shortcut state: $shortcutState"
+    ("Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count)
+    $script:diagInventory
+    'No device IDs, names, raw logs, paths, screenshots, typed text or macro payloads included. Review before sharing.'
+  ) -join [Environment]::NewLine)
 }
+function Start-DiagnosticScan{
+  if($script:diagTask){return}
+  if(!$script:probeReady){$script:diagInventory='Inventory: native probe unavailable; status unknown.';Refresh-Diagnostics;return}
+  try{
+    $script:diagStarted=[Diagnostics.Stopwatch]::GetTimestamp();$script:diagSerial=Diagnostic-Serial;$script:diagResultAt=0L;$script:diagExpired=$false
+    $script:diagTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
+    $script:diagInventory='Inventory: scanning (read-only)…';$sRefresh.Enabled=$false;Refresh-Diagnostics
+  }catch{$script:diagTask=$null;$sRefresh.Enabled=$true;$script:diagInventory='Inventory: scan unavailable; status unknown.';Refresh-Diagnostics}
+}
+$diagTimer=New-Object Windows.Forms.Timer;$diagTimer.Interval=250
+$diagTimer.Add_Tick({
+  if(!$script:diagTask){return}
+  $now=[Diagnostics.Stopwatch]::GetTimestamp()
+  if(!$script:diagExpired -and ((Observation-AgeMs $script:diagStarted $now) -gt 2500 -or $script:diagSerial -ne (Diagnostic-Serial))){
+    $script:diagExpired=$true;$script:diagInventory='Inventory: timed out or devices changed. Result discarded; waiting for scan to finish.';Refresh-Diagnostics
+  }
+  if(!$script:diagTask.IsCompleted){return}
+  $task=$script:diagTask;$script:diagTask=$null;$sRefresh.Enabled=$true
+  try{
+    if($script:diagExpired){$script:diagInventory='Inventory: outdated result discarded; scan again.'}
+    else{
+      $fresh=[KeySwitch22.DeviceProbe]::BluetoothStatusFresh()
+      $script:diagInventory=Get-InventorySummary @($task.Result) $fresh
+      $script:diagResultAt=$script:diagStarted
+    }
+  }catch{$script:diagInventory='Inventory: scan failed; status unknown.';$script:diagResultAt=0L}
+  Refresh-Diagnostics
+})
+$diagTimer.Start()
 $script:updateTask=$null;$script:availableRelease=$null
 function Start-ReleaseCheck{
   if($script:updateTask){return}
@@ -2480,9 +2550,16 @@ $sVerify.Add_Click({
     }else{$sUpdateStatus.Text='SHA-256 或大小不符，請勿執行；請重新下載。';Notice '檔案驗證失敗，請勿安裝。' 'Warning'}
   }catch{$sUpdateStatus.Text=$_.Exception.Message}finally{$dlg.Dispose()}
 })
-$sHelp.Add_Click({Start-Process 'https://github.com/s10102125/KeySwitch/issues'})
-$sRefresh.Add_Click({Refresh-Diagnostics})
-$sCopy.Add_Click({if($sDiag.Text){[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製診斷。' 'Diagnostics copied.')}})
+$sHelp.Add_Click({try{Start-Process 'https://github.com/s10102125/KeySwitch/issues/new/choose'}catch{$studioStatus.Text=(L '無法開啟問題回報網頁。' 'Could not open issue page.')}})
+$sRefresh.Add_Click({Start-DiagnosticScan})
+$sCopy.Add_Click({try{Refresh-Diagnostics;[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製安全診斷，分享前請先檢查。' 'Diagnostics copied. Review before sharing.')}catch{$studioStatus.Text=(L '無法複製，請重試。' 'Copy failed. Try again.')}})
+$sExport.Add_Click({
+  $dialog=New-Object Windows.Forms.SaveFileDialog
+  $dialog.Filter='Text report (*.txt)|*.txt';$dialog.FileName='LAYR-diagnostics.txt';$dialog.DefaultExt='txt';$dialog.AddExtension=$true;$dialog.OverwritePrompt=$true
+  try{Refresh-Diagnostics;if($dialog.ShowDialog($studio) -eq 'OK'){[IO.File]::WriteAllText($dialog.FileName,$sDiag.Text,[Text.Encoding]::UTF8);$studioStatus.Text=(L '已匯出診斷。' 'Report saved.')}}
+  catch{$studioStatus.Text=(L '匯出失敗，請選擇其他位置。' 'Save failed. Choose another location.')}
+  finally{$dialog.Dispose()}
+})
 $sSave.Add_Click({
   $script:cfg.Theme=[string]$sTheme.SelectedItem;$script:cfg.Language=[string]$sLanguage.SelectedItem;$script:cfg.AutoUpdate=$sAuto.Checked;$script:cfg.CaptureNotices=$noticeCapture.Checked;$script:cfg.ConnectionNotices=$noticeConnection.Checked;[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=$noticeCapture.Checked;Save-Config
   $studioStatus.Text=(L '已儲存偏好，請重新開啟 LAYR。' 'Preferences saved. Restart LAYR.')
@@ -2495,7 +2572,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.3'){
+    if($latest -gt [version]'3.8.4'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -2935,7 +3012,7 @@ try{
   $timer.Stop();$scanTimer.Stop();$scanTimer.Dispose();$tip.Visible=$false;$tip.Dispose()
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
-  $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$studio.Dispose()
+  $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$diagTimer.Stop();$diagTimer.Dispose();$studio.Dispose()
   $shotForm.Dispose();$fnForm.Dispose();$pairMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}

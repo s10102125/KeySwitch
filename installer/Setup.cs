@@ -8,8 +8,8 @@ using System.Security.Principal;
 [assembly: AssemblyTitle("LAYR Setup")]
 [assembly: AssemblyProduct("LAYR")]
 [assembly: AssemblyDescription("LAYR Windows installer")]
-[assembly: AssemblyVersion("3.8.3.0")]
-[assembly: AssemblyFileVersion("3.8.3.0")]
+[assembly: AssemblyVersion("3.8.4.0")]
+[assembly: AssemblyFileVersion("3.8.4.0")]
 
 internal static class Setup
 {

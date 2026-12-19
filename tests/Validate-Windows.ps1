@@ -378,6 +378,25 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $script:cfg.ShortcutRules=@();Save-Config;Switch-Profile $defaultId
       if(@($script:cfg.ShortcutRules).Count -ne 1){throw 'Profile data leaked into fallback'}
       if($sDiag.Text -match 'hello|notepad.exe'){throw 'Diagnostic privacy regression'}
+      # A report contains only fixed categories and counts, never hardware identifiers or names.
+      $inventory=@(
+        [pscustomobject]@{Kind='Internal';Problem=0;InstanceId='ACPI\HPQ8001\secretSerial';FriendlyName='SecretName'},
+        [pscustomobject]@{Kind='USB';Problem=0;InstanceId='USB\VID_1234&PID_5678\privateUSB';FriendlyName='USBPrivate'},
+        [pscustomobject]@{Kind='Bluetooth';Problem=0;Connected=$true;InstanceId='HID\privateBT';FriendlyName='BluetoothPrivate'},
+        [pscustomobject]@{Kind='Bluetooth';Problem=0;Connected=$false;InstanceId='HID\oldBT';FriendlyName='OldBluetooth'}
+      )
+      $report=Get-InventorySummary $inventory $false
+      if($report -notmatch 'HPQ8001 candidates: 1 healthy: 1' -or $report -notmatch 'Healthy USB entries: 1' -or $report -notmatch 'positively connected BT entries: 1' -or $report -notmatch 'unknown/incomplete' -or $report -match 'secretSerial|SecretName|privateUSB|USBPrivate|privateBT|BluetoothPrivate|oldBT|ACPI\\|VID_'){throw 'Inventory counts, Bluetooth caveat or privacy regression'}
+      if((Get-InventorySummary @() $true) -notmatch 'No supported HPQ8001 candidate' -or (Get-InventorySummary @($inventory[0],$inventory[0]) $true) -notmatch 'ambiguous'){throw 'Inventory unsupported or ambiguous result mislabeled'}
+      $script:diagInventory=$report;$script:diagResultAt=[Diagnostics.Stopwatch]::GetTimestamp();$script:diagSerial=Diagnostic-Serial
+      Refresh-Diagnostics
+      if($sDiag.Text -notmatch 'physical safety checks still required' -or $sDiag.Text -match 'secretSerial|privateUSB|privateBT'){throw 'Report assembly regression'}
+      $script:diagSerial=12345;Refresh-Diagnostics
+      if($sDiag.Text -notmatch 'previous observation expired' -or $sDiag.Text -match 'HPQ8001 candidates: 1'){throw 'Diagnostic stale data not discarded'}
+      Start-DiagnosticScan
+      if($script:diagTask -or $sDiag.Text -notmatch 'native probe unavailable' -or !$sExport.Enabled){throw 'Diagnostic unavailable-probe fallback or export UI regression'}
+      Write-Host 'Read-only diagnostic compatibility counts, unknown Bluetooth, stale reports, export control and privacy passed.'
+
       # Execute the same complete backup validator and key preview used by the actual Studio.
       $fixture=[pscustomobject]@{Internal='ACPI\HPQ8001\old';External='USB\VID_1234&PID_5678\old';Startup=$true;Armed=$true;AutoProfile=$true;Profiles=@($script:cfg.Profiles);ActiveProfile=$defaultId;DefaultProfile=$defaultId;Theme='Dark';Language='zh-TW';AutoUpdate=$false;CaptureNotices=$false;ConnectionNotices=$false}
       $fixture.Profiles[0].ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'))
@@ -445,6 +464,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       Write-Host 'Studio controls, legacy migration, profile cloning/isolation and diagnostics passed (no hooks or app launches).'
     }finally{
       if($profileTimer){$profileTimer.Stop();$profileTimer.Dispose()}
+      if($diagTimer){$diagTimer.Stop();$diagTimer.Dispose()}
       if($pDeviceTimer){$pDeviceTimer.Stop();$pDeviceTimer.Dispose()}
       if($releaseTimer){$releaseTimer.Stop();$releaseTimer.Dispose()}
       if($studio){$studio.Dispose()};$f.Dispose();$menu.Dispose();$bStudio.Dispose();$in.Dispose();$ex.Dispose()
