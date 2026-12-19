@@ -1,4 +1,4 @@
-﻿// LAYR 3.6.1 experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 3.7.0 experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -17,7 +17,8 @@ namespace KeySwitch23
         public int Serial {get;private set;}
         public string Title {get;private set;}
         public string Detail {get;private set;}
-        public RecoveryNotification(int serial,string title,string detail){Serial=serial;Title=title;Detail=detail;}
+        public bool IsFailure {get;private set;}
+        public RecoveryNotification(int serial,string title,string detail,bool failure=false){Serial=serial;Title=title;Detail=detail;IsFailure=failure;}
     }
     // Only notification timing is debounced; recovery itself is immediate.
     public sealed class ConnectionNoticeTracker {
@@ -56,7 +57,7 @@ namespace KeySwitch23
         public RecoveryNotification Notification {get{return notification;}}
         // Pure message construction, independently tested without a driver.
         public static RecoveryNotification RecoveryMessage(int serial,string reason,bool released){
-            if(!released)return new RecoveryNotification(serial,"內建鍵盤恢復未確認","請使用緊急恢復或重新開機。");
+            if(!released)return new RecoveryNotification(serial,"內建鍵盤恢復未確認","請使用緊急恢復或重新開機。",true);
             string title=reason=="usb-missing"?"外接鍵盤已斷開":reason=="bluetooth-unconfirmed"?"藍牙鍵盤未確認連線":reason=="pause"?"已暫停鍵盤屏蔽":reason=="power"?"睡眠／喚醒安全暫停":"裝置連線已變更";
             return new RecoveryNotification(serial,title,"LAYR 已解除內建鍵盤輸入屏蔽。");
         }

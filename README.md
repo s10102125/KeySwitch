@@ -10,7 +10,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v3.6.1 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v3.7.0 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -34,12 +34,17 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 
 正常離開會等待背景驅動釋放，最多等待 5 秒後提醒而不自動退出。若曾回報解除失敗，本次工作階段不再允許啟用屏蔽。使用者仍可明確確認離開並重新開機。
 
+## 3.7.0 使用便利性更新
+- 系統匣「安全還原設定備份…」接受 LAYR 3.5+ 完整設定 JSON（最多 1 MB、20 個設定檔），驗證所有規則並先備份原設定。還原規則、設定檔、裝置綁定、外觀與通知偏好；保留本機內外接鍵盤選擇及登入啟動排程，所有還原的自訂輸入與自動切換保持停用。檢查後才可手動啟用；不執行備份內容。
+- Keyboard Studio → 按鍵測試：在欄位獲得焦點時按鍵，查看 Windows 辨識的組合及已設定的普通／Fn／進階規則，不執行、不記錄按鍵、不顯示快捷文字內容。韌體 Fn 與 Windows 保留鍵可能無法被捕捉。
+- Keyboard Studio → 設定與診斷：分別控制截圖成功通知及連線／恢復成功通知。錯誤與安全警告不會靜音，Windows 原生剪取工具通知仍由 Windows 控制。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
-- [LAYR Setup v3.6.1（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.6.1-beta/LAYR-Setup-v3.6.1-x64.exe) — 單一安裝程式。
-- [v3.6.1 ZIP 備用安裝包](downloads/LAYR-v3.6.1-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v3.7.0（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.7.0-beta/LAYR-Setup-v3.7.0-x64.exe) — 單一安裝程式。
+- [v3.7.0 ZIP 備用安裝包](downloads/LAYR-v3.7.0-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -148,6 +153,7 @@ Fn 多由鍵盤韌體處理，Windows 未必能取得原始 Fn。快捷鍵欄可
 
 | 版本 | 變更 |
 | --- | --- |
+| 3.7.0 | 安全還原設定、按鍵測試、通知控制 |
 | 3.6.1 | 安全退出等待與復原故障鎖定、備份資料夾捷徑 |
 | 3.6.0 | 安全暫停、重連通知去重、截圖交付及升級備份 |
 | 3.5.4 | 原生 Windows 剪取工具模式、斷線與解除屏蔽通知 |

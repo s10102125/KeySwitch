@@ -266,7 +266,7 @@ if(!$script:cfg.PSObject.Properties['ShortcutRules']){
 if(!$script:cfg.PSObject.Properties['FunctionRows']){$script:cfg | Add-Member -NotePropertyName FunctionRows -NotePropertyValue @()}
 if(!$script:cfg.PSObject.Properties['FunctionRowsEnabled']){$script:cfg | Add-Member -NotePropertyName FunctionRowsEnabled -NotePropertyValue $false}
 if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Member -NotePropertyName ShortcutsEnabled -NotePropertyValue $true}
-foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true}).GetEnumerator()){
+foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
 if(Test-Path -LiteralPath $fnPause){
@@ -283,7 +283,7 @@ $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.6.1 Beta | 鍵盤管理'
+$f.Text='LAYR 3.7.0 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -330,7 +330,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.6.1 Beta' 627 26 125 26
+$ver=Label '3.7.0 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -379,6 +379,7 @@ $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
 $mStop=$menu.Items.Add('緊急恢復／一鍵暫停全部')
 $mBackup=$menu.Items.Add('匯出完整設定備份…')
 $mBackups=$menu.Items.Add('開啟升級備份資料夾')
+$mRestore=$menu.Items.Add('安全還原設定備份…')
 $mExit=$menu.Items.Add('恢復並離開')
 $tip.ContextMenuStrip=$menu
 function State([string]$s){$status.Text=$s;Log $s}
@@ -1255,7 +1256,10 @@ namespace KeySwitch21 {
     static void HideCaptureFeedback(){
       if(feedback!=null&&feedback.Visible){try{feedback.Dismiss();DwmFlush();}catch{}}
     }
+    public static bool CaptureNoticesEnabled=true;
+    public static bool ShouldNotify(bool success,bool enabled){return !success||enabled;}
     static void ShowCaptureFeedback(bool ok,bool save){
+      if(!ShouldNotify(ok,CaptureNoticesEnabled))return;
       try{
         if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
         feedback.Present(ok,save,LastSavedPath,LastCaptureError);
@@ -1364,6 +1368,7 @@ namespace KeySwitch21 {
 }
 '@
   $script:shotHelper=New-Object KeySwitch21.HotkeyWindow
+  [KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices
 }catch{Log "Screenshot helper unavailable: $_"}
 try{
   $script:deviceWatch=New-Object KeySwitch21.DeviceWatch
@@ -1855,6 +1860,7 @@ function Studio-Capture($parent,$x,$y,$w){
 $visualTab=Studio-Tab (L '鍵盤配置' 'Keyboard')
 $profileTab=Studio-Tab (L '設定檔' 'Profiles')
 $advancedTab=Studio-Tab (L '進階快捷鍵' 'Advanced')
+$testTab=Studio-Tab (L '按鍵測試' 'Key test')
 $settingsTab=Studio-Tab (L '設定與診斷' 'Settings')
 $studioStatus=Studio-Label $studio '' 18 612 694 32
 $studioClose=Studio-Button $studio (L '完成' 'Done') 734 611 132 32
@@ -1921,6 +1927,78 @@ function Validate-ProfileRules($normal,$fnrows,$advanced){
   $issue=[KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
   $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnrows),[KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
   $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@($advanced),[KeySwitch21.ShortcutRule[]]@($normal),[KeySwitch21.FunctionRowRule[]]@($fnrows));if($issue){throw $issue}
+}
+# Restore only known fields. A backup is data, never executable code or authority to arm filters.
+function Read-RestoreRules($record){
+  foreach($entry in @(@{Name='ShortcutRules';Max=16;Keys=@('Key','Modifiers','Action')},@{Name='FunctionRows';Max=12;Keys=@('Key','ReturnKey','Action')},@{Name='AdvancedRules';Max=24;Keys=@('Key','Modifiers','Gesture','Action','Payload','Scope')})){
+    $value=$record.($entry.Name)
+    if(!$record.PSObject.Properties[$entry.Name] -or $value -isnot [array] -or $value.Count -gt $entry.Max){throw "Invalid backup rule list: $($entry.Name)"}
+    foreach($r in $value){
+      if($r -isnot [pscustomobject]){throw 'Invalid rule object.'}
+      foreach($key in $entry.Keys){
+        if(!$r.PSObject.Properties[$key]){throw "Missing rule field: $key"}
+        if($key -in @('Key','Modifiers','ReturnKey')){
+          if(($r.$key -isnot [int] -and $r.$key -isnot [long] -and $r.$key -isnot [uint32]) -or $r.$key -lt 0 -or $r.$key -gt 255){throw "Invalid numeric rule field: $key"}
+        }elseif($r.$key -isnot [string]){throw "Invalid text rule field: $key"}
+      }
+    }
+  }
+  $normal=@(Get-ShortcutRules $record.ShortcutRules);$rows=@(Get-FunctionRows $record.FunctionRows);$advanced=@(Get-AdvancedRules $record.AdvancedRules)
+  Validate-ProfileRules $normal $rows $advanced
+  [pscustomobject]@{ShortcutRules=$normal;FunctionRows=$rows;AdvancedRules=$advanced}
+}
+function Convert-RestoreSettings($data,$current){
+  if($data -isnot [pscustomobject] -or $data.Profiles -isnot [array] -or $data.Profiles.Count -lt 1 -or $data.Profiles.Count -gt 20){throw 'Choose a complete LAYR 3.5+ settings backup (1–20 profiles), not a portable profile.'}
+  $ids=@{};$names=@{};$bindings=@{};$profiles=@()
+  foreach($p in $data.Profiles){
+    if($p -isnot [pscustomobject] -or $p.Id -isnot [string] -or $p.Id -notmatch '^[0-9a-fA-F]{32}$' -or $ids.ContainsKey($p.Id)){throw 'Invalid or duplicate profile ID.'}
+    if($p.Name -isnot [string] -or [string]::IsNullOrWhiteSpace($p.Name) -or $p.Name.Length -gt 40 -or $p.Name -match '[\r\n\x00-\x1f]' -or $names.ContainsKey($p.Name)){throw 'Invalid or duplicate profile name.'}
+    $ids[$p.Id]=$true;$names[$p.Name]=$true
+    $device=if($p.DeviceId){if(!(Safe-Id $p.DeviceId)){throw 'Invalid profile device ID.'};[string]$p.DeviceId}else{''}
+    $receiver=if($p.ShotReceiver){if(!(Safe-Id $p.ShotReceiver)){throw 'Invalid shortcut device ID.'};[string]$p.ShotReceiver}else{''}
+    if($device){if($bindings.ContainsKey($device)){throw 'Duplicate bound device.'};$bindings[$device]=$true}
+    $typed=Read-RestoreRules $p
+    $profiles+= [pscustomobject]@{Id=$p.Id;Name=$p.Name;DeviceId=$device;ShortcutRules=@($typed.ShortcutRules);FunctionRows=@($typed.FunctionRows);AdvancedRules=@($typed.AdvancedRules);ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=(($p.ShotOnlyUSB -is [bool] -and $p.ShotOnlyUSB) -or [bool]$device);ShotReceiver=$receiver}
+  }
+  if($data.ActiveProfile -isnot [string] -or !$ids.ContainsKey($data.ActiveProfile) -or $data.DefaultProfile -isnot [string] -or !$ids.ContainsKey($data.DefaultProfile)){throw 'Invalid active/default profile reference.'}
+  $active=@($profiles | Where-Object {$_.Id -eq $data.ActiveProfile})[0]
+  if($active.DeviceId){$active.ShotReceiver=$active.DeviceId}
+  # Keep this PC's current hardware selection, login scheduling and safety state.
+  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;Startup=[bool]$current.Startup;Armed=$false;AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true}
+  if($data.Theme -in @('System','Light','Dark')){$result.Theme=[string]$data.Theme}
+  if($data.Language -in @('zh-TW','en-US')){$result.Language=[string]$data.Language}
+  foreach($key in @('AutoUpdate','CaptureNotices','ConnectionNotices')){if($data.$key -is [bool]){$result.$key=$data.$key}}
+  return $result
+}
+function Backup-BeforeRestore([string]$directory){
+  $source=Join-Path $directory 'settings.json'
+  if(!(Test-Path -LiteralPath $source)){throw 'Current settings file unavailable.'}
+  if((Get-Item -LiteralPath $source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Current settings is a link.'}
+  $folder=Join-Path $directory 'settings-backups'
+  if(!(Test-Path -LiteralPath $folder)){[void](New-Item -ItemType Directory -Path $folder)}
+  if((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Backup directory is a link.'}
+  $target=Join-Path $folder ('before-restore-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N')+'.json')
+  [IO.File]::Copy($source,$target,$false)
+  if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw 'Pre-restore backup verification failed.'}
+  return $target
+}
+function Get-KeyTestSummary([uint32]$key,[uint32]$mods,$settings){
+  if(!$key){return '點選按鍵欄後，按下想測試的組合鍵。'}
+  $matches=@()
+  $matches+=('Windows: '+[KeySwitch21.HotkeyWindow]::Describe($key,$mods)+'  (VK '+$key+')')
+  if(![KeySwitch21.HotkeyWindow]::AllowedKey($key,$mods)){$matches+='此組合不適合一般全域快捷鍵。'}
+  foreach($r in @(Get-ShortcutRules $settings.ShortcutRules)){
+    if($r.Key -eq $key -and $r.Modifiers -eq $mods){$matches+=('一般：'+(Action-Name $r.Action)+$(if(!$settings.ShortcutsEnabled){'（已停用）'}))}
+  }
+  if($mods -eq 0){foreach($r in @(Get-FunctionRows $settings.FunctionRows)){
+    if($r.Key -eq $key){$matches+=('功能列：'+(Action-Name $r.Action)+$(if(!$settings.FunctionRowsEnabled){'（已停用）'}))}
+    if($r.ReturnKey -eq $key){$matches+=('Fn 返回原始 '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+$(if(!$settings.FunctionRowsEnabled){'（已停用）'}))}
+  }}
+  foreach($r in @(Get-AdvancedRules $settings.AdvancedRules)){
+    if($r.Key -eq $key -and $r.Modifiers -eq $mods){$matches+=('進階：'+$r.Gesture+' / '+$r.Action+$(if($r.Scope){' / '+$r.Scope})+$(if(!$settings.AdvancedEnabled){'（已停用）'}))}
+  }
+  if($matches.Count -eq 1 -or ($matches.Count -eq 2 -and ![KeySwitch21.HotkeyWindow]::AllowedKey($key,$mods))){$matches+='目前設定檔未配置此組合。'}
+  return ($matches -join [Environment]::NewLine)
 }
 function New-CapturePair($source,[string]$mode='Clipboard'){
   if($mode -notin @('Clipboard','Snip')){throw 'Unsupported capture preset.'}
@@ -2133,6 +2211,20 @@ $aApply.Add_Click({
     $studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
+# Local focused-key preview. No global hooks, key logs or action execution.
+$null=Studio-Label $testTab (L '按鍵測試' 'Key test') 18 18 808 32
+$null=Studio-Label $testTab (L '點選下方欄位，按 Ins、Win + Ins 或其他組合。只顯示目前設定檔配對的功能，不執行。' 'Focus the field and press a combination. Shows matching rules without executing them.') 18 56 808 47
+$testCapture=Studio-Capture $testTab 18 117 650
+$testClear=Studio-Button $testTab (L '清除' 'Clear') 683 116 143 32
+$testOutput=Studio-Text $testTab 18 170 808 270 $true;$testOutput.ReadOnly=$true
+$null=Studio-Label $testTab (L 'Fn 若由鍵盤韌體處理，Windows 可能看不到；系統保留快捷鍵也可能直接被 Windows 接管。此功能不是全域按鍵紀錄器。' 'Firmware Fn and Windows-reserved shortcuts may not be visible. This is not a global key logger.') 18 454 808 72
+$testCapture.Add_TextChanged({
+  if($script:shotHelper){
+    $testOutput.Text=Get-KeyTestSummary $testCapture.CapturedKey $testCapture.CapturedModifiers $script:cfg
+    if($testCapture.MediaCommand){$testOutput.AppendText([Environment]::NewLine+'可能僅為多媒體事件，不能證明實體 Fn 訊號。')}
+  }
+})
+$testClear.Add_Click({if($script:shotHelper){$testCapture.SetCapture(0,0);$testCapture.Focus()}})
 # Settings and privacy-respecting diagnostics
 $null=Studio-Label $settingsTab (L '外觀與語言' 'Appearance and language') 18 18 808 34
 $null=Studio-Label $settingsTab (L '主題' 'Theme') 18 65 160 23
@@ -2140,14 +2232,17 @@ $sTheme=Studio-Combo $settingsTab 18 92 235 @('System','Light','Dark')
 $null=Studio-Label $settingsTab (L '語言（英文預覽）' 'Language (English preview)') 275 65 245 23
 $sLanguage=Studio-Combo $settingsTab 275 92 235 @('zh-TW','en-US')
 $sSave=Studio-Button $settingsTab (L '儲存偏好' 'Save preferences') 532 91 180 34
-$null=Studio-Label $settingsTab (L '變更主題／語言後，下次重新開啟程式時套用。舊版驅動警示維持繁中。' 'Theme/language apply after restart. Legacy driver warnings remain in Traditional Chinese.') 18 132 808 42
-$null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808 28
-$sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
-$sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
-$sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.6.1 Beta' 18 301 808 44
-$null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
-$sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
+$null=Studio-Label $settingsTab (L '變更主題／語言後，下次重新開啟程式時套用。舊版驅動警示維持繁中。' 'Theme/language apply after restart. Legacy driver warnings remain in Traditional Chinese.') 18 132 808 32
+$noticeCapture=Studio-Check $settingsTab (L '截圖成功通知' 'Capture success notices') 18 170 270
+$noticeConnection=Studio-Check $settingsTab (L '連線／恢復成功通知' 'Connection success notices') 295 170 400
+$null=Studio-Label $settingsTab (L '失敗及安全警告仍會顯示。' 'Failure and safety warnings remain visible.') 18 200 808 25
+$null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 231 808 28
+$sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 261 808
+$sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 190 33
+$sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 296 230 33
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.7.0 Beta' 18 335 808 28
+$null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
+$sDiag=Studio-Text $settingsTab 18 394 808 99 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
 $sCopy=Studio-Button $settingsTab (L '複製診斷' 'Copy diagnostics') 250 504 180 32
 $sHelp=Studio-Button $settingsTab (L '問題回報' 'Report an issue') 646 504 180 32
@@ -2156,7 +2251,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.6.1 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.7.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null
 function Start-ReleaseCheck{
@@ -2171,7 +2266,7 @@ $sHelp.Add_Click({Start-Process 'https://github.com/s10102125/KeySwitch/issues'}
 $sRefresh.Add_Click({Refresh-Diagnostics})
 $sCopy.Add_Click({if($sDiag.Text){[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製診斷。' 'Diagnostics copied.')}})
 $sSave.Add_Click({
-  $script:cfg.Theme=[string]$sTheme.SelectedItem;$script:cfg.Language=[string]$sLanguage.SelectedItem;$script:cfg.AutoUpdate=$sAuto.Checked;Save-Config
+  $script:cfg.Theme=[string]$sTheme.SelectedItem;$script:cfg.Language=[string]$sLanguage.SelectedItem;$script:cfg.AutoUpdate=$sAuto.Checked;$script:cfg.CaptureNotices=$noticeCapture.Checked;$script:cfg.ConnectionNotices=$noticeConnection.Checked;[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=$noticeCapture.Checked;Save-Config
   $studioStatus.Text=(L '已儲存偏好，請重新開啟 LAYR。' 'Preferences saved. Restart LAYR.')
 })
 $releaseTimer=New-Object Windows.Forms.Timer;$releaseTimer.Interval=250
@@ -2182,7 +2277,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.6.1'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.7.0'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })
@@ -2190,6 +2285,8 @@ $releaseTimer.Start()
 function Refresh-Studio{
   Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics
   $sTheme.SelectedItem=[string]$script:cfg.Theme;$sLanguage.SelectedItem=[string]$script:cfg.Language;$sAuto.Checked=[bool]$script:cfg.AutoUpdate
+  $noticeCapture.Checked=[bool]$script:cfg.CaptureNotices;$noticeConnection.Checked=[bool]$script:cfg.ConnectionNotices
+  if($script:shotHelper){$testCapture.SetCapture(0,0);$testOutput.Text=Get-KeyTestSummary 0 0 $script:cfg}
   $studioStatus.Text=(L '目前設定檔：' 'Active profile: ')+(Profile-Name $script:cfg.ActiveProfile)
 }
 function Open-Studio{
@@ -2365,6 +2462,7 @@ function Show-FilterNotice{
   $notice=$script:filter.Notification
   if($notice -and $notice.Serial -ne $script:filterNoticeSerial){
     $script:filterNoticeSerial=$notice.Serial
+    if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
     $shown=$false
     if($script:shotHelper){$shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail)}
     if(!$shown){$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,[Windows.Forms.ToolTipIcon]::Info)}
@@ -2492,6 +2590,35 @@ $mBackup.Add_Click({
     if((Get-FileHash -LiteralPath $config).Hash -ne (Get-FileHash -LiteralPath $dialog.FileName).Hash){throw '備份驗證失敗。'}
     Notice '完整設定已匯出並核對。請妥善保存，勿公開分享。'
   }catch{Notice "匯出失敗：$($_.Exception.Message)" 'Error'}finally{$dialog.Dispose()}
+})
+$mRestore.Add_Click({
+  if($script:filter -and $script:filter.IsRunning){Notice '請先使用緊急恢復／一鍵暫停全部，等候解除屏蔽完成，再還原設定。' 'Warning';return}
+  if($script:shortcutEditing){return}
+  $dialog=New-Object Windows.Forms.OpenFileDialog
+  $dialog.Title='選擇完整 LAYR 設定備份';$dialog.Filter='JSON (*.json)|*.json';$dialog.CheckFileExists=$true
+  try{
+    if($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK){return}
+    if((Get-Item -LiteralPath $dialog.FileName).Length -gt 1048576){throw 'Settings backup exceeds 1 MB.'}
+    $data=Get-Content -LiteralPath $dialog.FileName -Raw -Encoding UTF8 | ConvertFrom-Json
+    $next=Convert-RestoreSettings $data $script:cfg
+    $count=@($next.Profiles).Count
+    $answer=[Windows.Forms.MessageBox]::Show("還原 $count 個設定檔及其規則、偏好？會先備份目前設定。還原後所有快捷鍵、Fn、進階規則、自動設定檔切換與屏蔽皆停用。保留本機內建／外接裝置選擇及登入啟動設定；請檢查還原的裝置綁定、快捷文字和執行路徑，再手動啟用。",'安全還原設定','YesNo','Warning')
+    if($answer -ne 'Yes'){return}
+    if($script:filter -and $script:filter.IsRunning){throw '請先完成屏蔽解除。'}
+    Save-Config
+    $null=Backup-BeforeRestore $dir
+    if($script:shotHelper){$script:shotHelper.Stop()}
+    Set-Content -LiteralPath $fnPause -Value STOP -Encoding ASCII
+    Set-Content -LiteralPath $pause -Value STOP -Encoding ASCII
+    # Atomic settings write. Only after successful disk commit replace the in-memory config.
+    Save-Json $config $next
+    $script:cfg=$next;$script:shotWanted=-1;$script:armed=$false
+    $script:profileTask=$null;$script:shotTask=$null;$script:shotConnected=$false
+    if($script:shotHelper){[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices}
+    $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
+    Refresh-Studio;Update-Shot -Force
+    Notice '還原完成，原設定已備份。所有自訂輸入維持暫停；請檢查規則後手動啟用。外觀／語言於下次啟動套用。'
+  }catch{Notice "還原未完成：$($_.Exception.Message)" 'Warning'}finally{$dialog.Dispose()}
 })
 $tip.Add_DoubleClick({Show-Window})
 $mExit.Add_Click({

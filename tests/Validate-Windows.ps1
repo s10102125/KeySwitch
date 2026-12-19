@@ -72,7 +72,9 @@ $usbNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(1,'usb-missing',$true)
 $btNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(2,'bluetooth-unconfirmed',$true)
 $failureNotice=[KeySwitch23.HpInputFilter]::RecoveryMessage(3,'failure',$false)
 if($usbNotice.Serial -ne 1 -or $btNotice.Serial -ne 2 -or $failureNotice.Serial -ne 3 -or $usbNotice.Title -eq $btNotice.Title -or $usbNotice.Detail -eq $failureNotice.Detail -or $failureNotice.Title -eq $usbNotice.Title){throw 'Recovery notification safety message regression'}
-Write-Host 'Native Snipping Tool routing, fixed shortcut and distinct recovery/failure notice construction passed.'
+if(!$failureNotice.IsFailure -or $usbNotice.IsFailure -or $btNotice.IsFailure){throw 'Incorrect recovery warning severity'}
+if(![KeySwitch21.HotkeyWindow]::ShouldNotify($false,$false) -or [KeySwitch21.HotkeyWindow]::ShouldNotify($true,$false) -or ![KeySwitch21.HotkeyWindow]::ShouldNotify($true,$true)){throw 'Notification preference hides errors or ignores success setting'}
+Write-Host 'Native Snipping Tool routing, fixed shortcut and distinct recovery/failure notice construction passed; failure notices cannot be disabled.'
 # Pure recovery notification transitions, including flapping, duplicate scans and clock gaps.
 $tracker=New-Object KeySwitch23.ConnectionNoticeTracker
 if($tracker.Protected(0) -or !$tracker.Disconnected() -or $tracker.Disconnected()){throw 'Duplicate disconnect notice'}
@@ -187,7 +189,7 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
     $dir=[IO.Path]::GetTempPath();$fnPause=Join-Path $dir ('KeyRelay-test-'+[Guid]::NewGuid().ToString('N'))
     $baseColor=[Drawing.Color]::White;$surface=[Drawing.Color]::White;$ink=[Drawing.Color]::Black
     $script:shotHelper=$true;$script:probeReady=$false;$script:btAvailable=$false
-    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false}
+    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false;CaptureNotices=$true;ConnectionNotices=$true}
     $script:shortcutActions=[ordered]@{'Screenshot'='Clipboard';'Save PNG'='Save'}
     function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile}}
     function Update-Shot{}
@@ -214,7 +216,7 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
       $toast=New-Object KeySwitch21.ScreenshotToast
       try{if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}}finally{$toast.Dispose()}
       Write-Host 'Screenshot preset and non-activating toast controls verified.'
-      if($tabs.TabPages.Count -ne 4 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
+      if($tabs.TabPages.Count -ne 5 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
       $defaultId=$script:cfg.ActiveProfile
       $profileTest=New-Profile 'Work' $true;$script:cfg.Profiles=@($script:cfg.Profiles)+@($profileTest)
       Switch-Profile $profileTest.Id
@@ -222,6 +224,47 @@ Write-Host 'Advanced rules, gesture timing, application scope and update parsing
       $script:cfg.ShortcutRules=@();Save-Config;Switch-Profile $defaultId
       if(@($script:cfg.ShortcutRules).Count -ne 1){throw 'Profile data leaked into fallback'}
       if($sDiag.Text -match 'hello|notepad.exe'){throw 'Diagnostic privacy regression'}
+      # Execute the same complete backup validator and key preview used by the actual Studio.
+      $fixture=[pscustomobject]@{Internal='ACPI\HPQ8001\old';External='USB\VID_1234&PID_5678\old';Startup=$true;Armed=$true;AutoProfile=$true;Profiles=@($script:cfg.Profiles);ActiveProfile=$defaultId;DefaultProfile=$defaultId;Theme='Dark';Language='zh-TW';AutoUpdate=$false;CaptureNotices=$false;ConnectionNotices=$false}
+      $fixture.Profiles[0].ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'))
+      $fixture.Profiles[0].ShortcutsEnabled=$true
+      $fixture.Profiles[0].AdvancedRules=@((AdvancedRuleTest 114 0 'Press' 'Text' 'private example' 'notepad.exe'))
+      $fixture.Profiles[0].AdvancedEnabled=$true
+      # The source shape is exactly a serialized JSON backup, not a typed live object.
+      $serialized=$fixture | ConvertTo-Json -Depth 12 -Compress
+      $data=$serialized | ConvertFrom-Json
+      $machine=[pscustomobject]@{Internal='ACPI\HPQ8001\local';External='USB\VID_1234&PID_5678\local';Startup=$false}
+      $restored=Convert-RestoreSettings $data $machine
+      if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
+      if(@($restored.Profiles | Where-Object {$_.ShortcutsEnabled -or $_.AdvancedEnabled -or $_.FunctionRowsEnabled}).Count){throw 'Inactive profile restored enabled'}
+      $summary=Get-KeyTestSummary 45 8 $restored
+      if($summary -notmatch 'Win \+ Insert' -or $summary -notmatch 'Save PNG' -or $summary -notmatch '已停用'){throw 'Key test preview did not match Win+Insert'}
+      $textSummary=Get-KeyTestSummary 114 0 $restored
+      if($textSummary -match 'private example' -or $textSummary -notmatch 'Text'){throw 'Key test leaks payload or does not show action'}
+      $testCapture.SetCapture(45,8);if($testCapture.CapturedModifiers -ne 8){throw 'Focused key-test control regression'}
+      foreach($variant in @('duplicate','bad-key','bad-payload','bad-profile','bad-ref')){
+        $bad=$serialized | ConvertFrom-Json
+        switch($variant){
+          'duplicate' {$bad.Profiles[0].ShortcutRules=@($bad.Profiles[0].ShortcutRules[0],$bad.Profiles[0].ShortcutRules[0])}
+          'bad-key' {$bad.Profiles[0].ShortcutRules[0].Key=45.5}
+          'bad-payload' {$bad.Profiles[0].AdvancedRules[0].Action='Macro';$bad.Profiles[0].AdvancedRules[0].Payload='cmd.exe'}
+          'bad-profile' {$bad.Profiles[1].Id=$bad.Profiles[0].Id}
+          'bad-ref' {$bad.ActiveProfile='missing'}
+        }
+        $rejected=$false
+        try{$null=Convert-RestoreSettings $bad $machine}catch{$rejected=$true}
+        if(!$rejected){throw "Unsafe restore accepted: $variant"}
+      }
+      $backupDir=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-restore-'+[Guid]::NewGuid().ToString('N'))
+      $null=New-Item -ItemType Directory -Path $backupDir
+      try{
+        $original=Join-Path $backupDir 'settings.json'
+        [IO.File]::WriteAllText($original,$serialized,[Text.Encoding]::UTF8)
+        $hash=(Get-FileHash -LiteralPath $original).Hash
+        $backup=Backup-BeforeRestore $backupDir
+        if((Get-FileHash -LiteralPath $backup).Hash -ne $hash -or (Get-FileHash -LiteralPath $original).Hash -ne $hash){throw 'Pre-restore backup modified original or copied incorrectly'}
+      }finally{Remove-Item -LiteralPath $backupDir -Recurse -Force}
+      Write-Host 'Safe full-backup restore, rejected malformed backups, byte-exact pre-restore backup, focused key preview and privacy passed.'
       Write-Host 'Studio controls, legacy migration, profile cloning/isolation and diagnostics passed (no hooks or app launches).'
     }finally{
       if($profileTimer){$profileTimer.Stop();$profileTimer.Dispose()}
