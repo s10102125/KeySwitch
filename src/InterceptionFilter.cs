@@ -1,4 +1,4 @@
-﻿// LAYR 3.6.0 experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 3.6.1 experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -48,7 +48,8 @@ namespace KeySwitch23
         private volatile bool awaitingProof;
         private bool recoveryPending, externalConnected, externalSeen;
         private ConnectionNoticeTracker notices=new ConnectionNoticeTracker();
-        private volatile bool powerPause;
+        private volatile bool powerPause,releaseFailed;
+        public bool ReleaseFailed {get{return releaseFailed;}}
         private bool powerSubscribed;
         private int noticeSerial;
         private volatile RecoveryNotification notification;
@@ -60,13 +61,13 @@ namespace KeySwitch23
             return new RecoveryNotification(serial,title,"LAYR 已解除內建鍵盤輸入屏蔽。");
         }
         private void PublishRecovery(string reason){
-            if(!recoveryPending)return;
+            if(releaseFailed||!recoveryPending)return;
             recoveryPending=false;
             if(reason=="pause"||reason=="power"||notices.Disconnected())
                 notification=RecoveryMessage(++noticeSerial,reason,true);
         }
         private void PublishFailure(){
-            recoveryPending=false;
+            releaseFailed=true;recoveryPending=false;
             if(notification==null||notification.Title!="內建鍵盤恢復未確認")
                 notification=RecoveryMessage(++noticeSerial,"failure",false);
         }
@@ -95,7 +96,7 @@ namespace KeySwitch23
         public void Start()
         {
             if(running)throw new InvalidOperationException("已經執行中。");
-            stop=false;powerPause=false;notices=new ConnectionNoticeTracker();running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notification=null;noticeSerial=0;
+            stop=false;powerPause=false;releaseFailed=false;notices=new ConnectionNoticeTracker();running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notification=null;noticeSerial=0;
             // The system power event reaches a C# callback even if the WinForms timer is busy.
             try{Microsoft.Win32.SystemEvents.PowerModeChanged+=OnPowerMode;powerSubscribed=true;}catch{powerSubscribed=false;}
             try{worker=new Thread(Run);worker.IsBackground=true;worker.Name="KeySwitch HP keyboard filter";worker.Start();}
@@ -380,7 +381,7 @@ namespace KeySwitch23
             }catch(Exception e){status="屏蔽已停止："+e.GetBaseException().Message;}
             finally
             {
-                if(api!=null){try{Release(api,ref context,ref target);PublishRecovery(powerPause?"power":StopRequested()?"pause":"device-check");if(powerPause)status="睡眠／喚醒安全暫停・請手動重新啟用";else if(StopRequested())status="已暫停・內建鍵盤未屏蔽";}catch{status="解除屏蔽未確認，請重新開機並移除驅動。";PublishFailure();}api.Dispose();}
+                if(api!=null){try{Release(api,ref context,ref target);PublishRecovery(powerPause?"power":StopRequested()?"pause":"device-check");if(releaseFailed)status="解除屏蔽未確認，請重新開機並移除驅動。";else if(powerPause)status="睡眠／喚醒安全暫停・請手動重新啟用";else if(StopRequested())status="已暫停・內建鍵盤未屏蔽";}catch{status="解除屏蔽未確認，請重新開機並移除驅動。";PublishFailure();}api.Dispose();}
                 if(stroke!=IntPtr.Zero)Marshal.FreeHGlobal(stroke);
                 UnsubscribePower();blocked=false;awaitingProof=false;running=false;
             }

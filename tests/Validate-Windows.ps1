@@ -83,6 +83,30 @@ if(!$tracker.Disconnected()){throw 'New disconnect was suppressed'}
 if([KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000000) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000001) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(10,0)){throw 'Power/time gap detection regression'}
 Write-Host 'Recovery/reconnect deduplication, flapping and power gap checks passed (synthetic state).'
 
+# Execute the actual emergency marker branch, including the modal editor case.
+& {
+    $tokens=$null;$errors=$null
+    $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+    foreach($name in @('Update-Shot','Exit-RecoveryDecision')){
+        $definition=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    if((Exit-RecoveryDecision $true $false 4999) -ne 'Wait' -or (Exit-RecoveryDecision $true $false 5000) -ne 'Timeout' -or (Exit-RecoveryDecision $false $false 0) -ne 'Close' -or (Exit-RecoveryDecision $false $true 0) -ne 'Warn'){throw 'Graceful exit safety regression'}
+    $fnPause=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-emergency-'+[Guid]::NewGuid().ToString('N'))
+    $script:shotHelper=[pscustomobject]@{Count=0}
+    $script:shotHelper | Add-Member ScriptMethod Stop {$this.Count++}
+    $script:cfg=[pscustomobject]@{ShortcutsEnabled=$true;FunctionRowsEnabled=$true;AdvancedEnabled=$true;AutoProfile=$true;ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'))}
+    $script:shortcutEditing=$true;$script:shotWanted=1
+    $shotStatus=[pscustomobject]@{Text=''}
+    function Save-Config{}
+    try{
+        Set-Content -LiteralPath $fnPause -Value STOP -Encoding ASCII
+        Update-Shot;Update-Shot
+        if($script:shotHelper.Count -ne 1 -or $script:cfg.ShortcutsEnabled -or $script:cfg.FunctionRowsEnabled -or $script:cfg.AdvancedEnabled -or $script:cfg.AutoProfile -or $script:cfg.ShortcutRules.Count -ne 2){throw 'Emergency marker did not stop all shortcut engines while retaining the two rules'}
+        Write-Host 'Graceful exit decisions and emergency pause of all shortcut engines passed (mocked UI).'
+    }finally{Remove-Item -LiteralPath $fnPause -Force;$script:shotHelper=$null;$script:shortcutEditing=$false}
+}
+
 # Exercise the real installer backup function against a realistic v3.5.4 configuration.
 $installTokens=$null;$installErrors=$null
 $installAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $src 'Install.ps1'),[ref]$installTokens,[ref]$installErrors)

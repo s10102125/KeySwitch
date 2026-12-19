@@ -278,10 +278,12 @@ $script:filter=$null
 $script:filterLast=''
 $script:filterNoticeSerial=0
 $script:closing=$false
+$script:exitWatch=$null
+$script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.6.0 Beta | 鍵盤管理'
+$f.Text='LAYR 3.6.1 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -328,7 +330,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.6.0 Beta' 627 26 125 26
+$ver=Label '3.6.1 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -376,6 +378,7 @@ $mFnOff=$menu.Items.Add('暫停功能列反轉')
 $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
 $mStop=$menu.Items.Add('緊急恢復／一鍵暫停全部')
 $mBackup=$menu.Items.Add('匯出完整設定備份…')
+$mBackups=$menu.Items.Add('開啟升級備份資料夾')
 $mExit=$menu.Items.Add('恢復並離開')
 $tip.ContextMenuStrip=$menu
 function State([string]$s){$status.Text=$s;Log $s}
@@ -2142,7 +2145,7 @@ $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 184 808
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 220 808
 $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 256 190 33
 $sOpen=Studio-Button $settingsTab (L '開啟官方下載頁' 'Open official downloads') 220 256 230 33
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.6.0 Beta' 18 301 808 44
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.6.1 Beta' 18 301 808 44
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 354 808 28
 $sDiag=Studio-Text $settingsTab 18 389 808 103 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2153,7 +2156,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.6.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.6.1 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null
 function Start-ReleaseCheck{
@@ -2179,7 +2182,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.6.0'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
+    if($latest -gt [version]'3.6.1'){$sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version;$tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)}
     else{$sUpdateStatus.Text=(L '目前已是最新版本：' 'Up to date: ')+$result.Version}
   }catch{$sUpdateStatus.Text='Update check failed.'}
 })
@@ -2351,6 +2354,12 @@ function Pause-UI([switch]$All){
     if($All){State '已要求解除輸入屏蔽；全部自訂快捷鍵已暫停，規則仍保留。'}else{State '已要求解除輸入屏蔽。'}
   }catch{State "恢復未確認：$($_.Exception.Message)";Show-Window}
 }
+# No UI blocking while a normal exit waits for the driver worker.
+function Exit-RecoveryDecision([bool]$running,[bool]$failed,[long]$elapsed){
+  if(!$running){if($failed){return 'Warn'};return 'Close'}
+  if($elapsed -ge 5000){return 'Timeout'}
+  return 'Wait'
+}
 function Show-FilterNotice{
   if(!$script:filter){return}
   $notice=$script:filter.Notification
@@ -2385,11 +2394,31 @@ $timer.Add_Tick({
     $script:filterLast=$message;State $message
     if($script:filter.IsAwaitingProof -and $message -like "*15 秒*"){Show-Window;[void]$test.Focus()}
   }
+  if($script:exitWatch){
+    $decision=Exit-RecoveryDecision $script:filter.IsRunning $script:filter.ReleaseFailed $script:exitWatch.ElapsedMilliseconds
+    if($decision -eq 'Timeout'){
+      $script:exitWatch=$null
+      State '解除屏蔽等待逾時，未自動退出；請用滑鼠執行緊急恢復或重新開機。'
+      Show-Window
+      $tip.ShowBalloonTip(5000,'LAYR 解除屏蔽逾時','LAYR 保持開啟等待復原；若鍵盤仍無法使用，請用滑鼠重新開機。',[Windows.Forms.ToolTipIcon]::Warning)
+      return
+    }
+  }
   if(!$script:filter.IsRunning){
     Show-FilterNotice
+    $script:filterRecoveryFailed=$script:filter.ReleaseFailed
     $script:armed=$false;$script:cfg.Armed=$false
     $script:filter=$null
     try{Save-Config}catch{}
+    if($script:exitWatch){
+      $script:exitWatch=$null
+      if($script:filterRecoveryFailed){
+        Show-Window
+        Notice '驅動未確認釋放。請用滑鼠重新開機；本次工作階段不再啟用屏蔽。' 'Warning'
+      }else{
+        $script:closing=$true;$f.Close()
+      }
+    }
   }
 })
 
@@ -2409,6 +2438,8 @@ $bScan.Add_Click({
 
 $bArm.Add_Click({
   try{
+    if($script:exitWatch){throw '正在等待安全退出，請稍候。'}
+    if($script:filterRecoveryFailed){throw '本次工作階段曾發生解除失敗，請先重新開機。'}
     if(!$script:probeReady){throw '裝置掃描元件無法使用，請重新安裝。'}
     if($script:filter -and $script:filter.IsRunning){State '已在執行或解除屏蔽中。';return}
     if(!$in.SelectedItem -or !$ex.SelectedItem){throw '請先選擇兩個鍵盤。'}
@@ -2442,6 +2473,13 @@ $bStop.Add_Click({Pause-UI -All})
 $mStop.Add_Click({Pause-UI -All})
 $bHide.Add_Click({$f.Hide()})
 $mOpen.Add_Click({Show-Window})
+$mBackups.Add_Click({
+  try{
+    $backupFolder=Join-Path $dir 'settings-backups'
+    if(!(Test-Path -LiteralPath $backupFolder)){Notice '尚無升級備份。首次覆蓋更新時會建立。';return}
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"'+$backupFolder+'"')
+  }catch{Notice "無法開啟備份資料夾：$($_.Exception.Message)" 'Error'}
+})
 $mBackup.Add_Click({
   $dialog=New-Object Windows.Forms.SaveFileDialog
   try{
@@ -2457,8 +2495,17 @@ $mBackup.Add_Click({
 })
 $tip.Add_DoubleClick({Show-Window})
 $mExit.Add_Click({
+  if($script:exitWatch){return}
   Pause-UI
   if(Test-Path -LiteralPath $journal){return}
+  if($script:filter -and $script:filter.IsRunning){
+    $script:exitWatch=[Diagnostics.Stopwatch]::StartNew()
+    State '正在等待驅動釋放內建鍵盤，完成後會自動離開。'
+    return
+  }
+  if($script:filterRecoveryFailed -or ($script:filter -and $script:filter.ReleaseFailed)){
+    if([Windows.Forms.MessageBox]::Show('解除屏蔽未確認。建議先重新開機。確定仍要離開 LAYR？','LAYR','YesNo','Warning') -ne 'Yes'){return}
+  }
   $script:closing=$true;$f.Close()
 })
 $f.Add_FormClosing({
