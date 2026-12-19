@@ -284,7 +284,7 @@ $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.0 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.1 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -331,7 +331,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.0 Beta' 627 26 125 26
+$ver=Label '3.8.1 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -2007,6 +2007,7 @@ function Convert-RestoreSettings($data,$current){
     $profiles+= [pscustomobject]@{Id=$p.Id;Name=$p.Name;DeviceId=$device;ShortcutRules=@($typed.ShortcutRules);FunctionRows=@($typed.FunctionRows);AdvancedRules=@($typed.AdvancedRules);ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=(($p.ShotOnlyUSB -is [bool] -and $p.ShotOnlyUSB) -or [bool]$device);ShotReceiver=$receiver}
   }
   if($data.ActiveProfile -isnot [string] -or !$ids.ContainsKey($data.ActiveProfile) -or $data.DefaultProfile -isnot [string] -or !$ids.ContainsKey($data.DefaultProfile)){throw 'Invalid active/default profile reference.'}
+  if(@($profiles | Where-Object {$_.Id -eq $data.DefaultProfile -and $_.DeviceId}).Count){throw 'Default profile cannot be bound to a device.'}
   $active=@($profiles | Where-Object {$_.Id -eq $data.ActiveProfile})[0]
   if($active.DeviceId){$active.ShotReceiver=$active.DeviceId}
   # Keep this PC's current hardware selection, login scheduling and safety state.
@@ -2121,7 +2122,7 @@ $null=Studio-Label $profileTab (L '設定檔只變更全域快捷鍵，不區分
 # Resolve all relevant endpoints by exact instance ID, never by friendly name.
 function Resolve-ProfileRoute($profiles,$devices,[string]$defaultId,[bool]$bluetoothFresh){
   $bound=@($profiles | Where-Object {$_.DeviceId})
-  if(@($profiles | Where-Object {$_.Id -eq $defaultId}).Count -ne 1){return [pscustomobject]@{State='Unknown';Id='';Bluetooth=$false}}
+  if(@($profiles | Where-Object {$_.Id -eq $defaultId -and !$_.DeviceId}).Count -ne 1){return [pscustomobject]@{State='Unknown';Id='';Bluetooth=$false}}
   $matches=@()
   foreach($p in $bound){
     if(!(Safe-Id $p.DeviceId)){return [pscustomobject]@{State='Unknown';Id='';Bluetooth=$false}}
@@ -2139,9 +2140,10 @@ function Resolve-ProfileRoute($profiles,$devices,[string]$defaultId,[bool]$bluet
 function Test-ProfileGate{
   if(!$script:cfg.AutoProfile){return $true}
   $age=([DateTime]::UtcNow-$script:profileProofAt).TotalMilliseconds
+  $wasConfirmed=$script:profileGate
   if(!$script:profileGate -or $script:profileConfirmedId -ne $script:cfg.ActiveProfile -or $age -lt 0 -or $age -gt 3000 -or ($script:profileBluetooth -and ![KeySwitch22.DeviceProbe]::BluetoothStatusFresh())){
     $script:profileGate=$false
-    if($age -lt 0 -or $age -gt 3000){$script:profileCandidate=''}
+    if($wasConfirmed -and ($age -lt 0 -or $age -gt 3000)){$script:profileCandidate=''}
     return $false
   }
   return $true
@@ -2359,7 +2361,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.0 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.1 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 99 $true;$sDiag.ReadOnly=$true
 $sRefresh=Studio-Button $settingsTab (L '產生安全診斷' 'Generate diagnostics') 18 504 220 32
@@ -2370,7 +2372,7 @@ function Refresh-Diagnostics{
   $hp=$false
   if($in.SelectedItem){$hp=Test-HpInternal $in.SelectedItem.Id}
   $externalKind=if($ex.SelectedItem){$ex.SelectedItem.Kind}else{'None'}
-  $sDiag.Text=("LAYR 3.8.0 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
+  $sDiag.Text=("LAYR 3.8.1 Beta"+[Environment]::NewLine+"Windows build: $build | x64: "+[Environment]::Is64BitOperatingSystem+[Environment]::NewLine+"HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+$script:probeReady+[Environment]::NewLine+"Driver file present: "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth probe: "+$script:btAvailable+[Environment]::NewLine+"Profiles: "+@($script:cfg.Profiles).Count+" | Normal: "+@($script:cfg.ShortcutRules).Count+" | Fn: "+@($script:cfg.FunctionRows).Count+" | Advanced: "+@($script:cfg.AdvancedRules).Count+[Environment]::NewLine+"No device IDs, user names, paths, text or macro payloads included.")
 }
 $script:updateTask=$null;$script:availableRelease=$null
 function Start-ReleaseCheck{
@@ -2415,7 +2417,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.0'){
+    if($latest -gt [version]'3.8.1'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)

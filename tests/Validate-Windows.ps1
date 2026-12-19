@@ -301,8 +301,13 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if((Resolve-ProfileRoute $profilesTest @($usb,$bt) 'default' $true).State -ne 'Ambiguous' -or (Resolve-ProfileRoute $profilesTest @($usb,$usb) 'default' $true).State -ne 'Ambiguous' -or (Resolve-ProfileRoute $profilesTest @($usb,$btDown) 'default' $false).State -ne 'Unknown'){throw 'Ambiguous or stale device route accepted'}
       $script:cfg.AutoProfile=$true;$script:profileGate=$true;$script:profileConfirmedId=$script:cfg.ActiveProfile;$script:profileProofAt=[DateTime]::UtcNow;$script:profileBluetooth=$false
       if(!(Test-ProfileGate)){throw 'Fresh auto-profile gate rejected'}
+      # Simulate the 250ms shortcut timer between the first and second device snapshots.
+      $script:profileGate=$false;$script:profileCandidate='usb';$script:profileProofAt=[DateTime]::MinValue
+      if((Test-ProfileGate) -or (Test-ProfileGate) -or $script:profileCandidate -ne 'usb'){throw 'Waiting gate prematurely erased the first matching snapshot'}
+      $script:profileGate=$true;$script:profileCandidate=$script:cfg.ActiveProfile;$script:profileProofAt=[DateTime]::UtcNow
+      if(!(Test-ProfileGate)){throw 'Second confirmation did not open the gate'}
       $script:profileProofAt=[DateTime]::UtcNow.AddSeconds(-4)
-      if(Test-ProfileGate){throw 'Stale profile gate accepted'}
+      if((Test-ProfileGate) -or $script:profileCandidate){throw 'Stale confirmed gate was accepted or retained its candidate'}
       $script:cfg.AutoProfile=$false
       if(!(Test-ProfileGate)){throw 'Manual profile gate incorrectly blocked'}
       $guide=New-GettingStartedDialog

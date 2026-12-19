@@ -8,8 +8,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("LAYR")]
 [assembly: AssemblyDescription("Keyboard switching and customizable shortcuts")]
 [assembly: AssemblyProduct("LAYR")]
-[assembly: AssemblyVersion("3.8.0.0")]
-[assembly: AssemblyFileVersion("3.8.0.0")]
+[assembly: AssemblyVersion("3.8.1.0")]
+[assembly: AssemblyFileVersion("3.8.1.0")]
 
 internal static class Launcher
 {
