@@ -1,4 +1,4 @@
-# LAYR 4.0.0 Beta — 發布驗收
+# LAYR 4.0.1 Beta — 發布驗收
 
 本版是功能完整的預發布版本，**不是已認證的正式穩定版**。HP Victus 15 / HJ-821 是主要實機目標，第三方 Interception 驅動仍為選用且相容性待驗。其他品牌可先試用無需驅動的快捷鍵；不宣稱支援其內建鍵盤屏蔽。
 
@@ -16,7 +16,7 @@ Windows GitHub Actions 必須成功執行 tests/Validate-Windows.ps1 和 install
 | 介面與規則管理 | 合成幾何、WinForms 控制項、衝突、設定與範本測試 |
 | EXE 及 ZIP | 編譯、內嵌資源、ZIP 每個來源檔及 SHA-256 清單核對 |
 
-以 [Actions](https://github.com/s10102125/KeySwitch/actions) 的對應提交執行結果為準，不將模擬測試視為實機驗收。
+以 [Actions](https://github.com/s10102125/LAYR/actions) 的對應提交執行結果為準，不將模擬測試視為實機驗收。
 
 ## 4.0 正式穩定版發布條件
 
@@ -30,4 +30,4 @@ Windows GitHub Actions 必須成功執行 tests/Validate-Windows.ps1 和 install
 
 ## 下載與版本完整性
 
-從 [GitHub Releases](https://github.com/s10102125/KeySwitch/releases) 下載對應版本的 EXE 或 ZIP，並核對同一 Release 的 SHA256SUMS.txt。SHA-256 不等於數位簽章；目前安裝程式未簽章。不得因檔案雜湊相符即宣稱已取得 Windows 信任或實證硬體相容。
+從 [GitHub Releases](https://github.com/s10102125/LAYR/releases) 下載對應版本的 EXE 或 ZIP，並核對同一 Release 的 SHA256SUMS.txt。SHA-256 不等於數位簽章；目前安裝程式未簽章。不得因檔案雜湊相符即宣稱已取得 Windows 信任或實證硬體相容。

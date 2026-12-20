@@ -6,10 +6,10 @@
 - ASUS、Acer、Lenovo、Dell、MSI、其他非 HPQ8001 筆電：勿為了測試而安裝鍵盤過濾驅動。可先試用獨立快捷鍵功能。
 
 ## 問題回報
-1. 從 [Releases](https://github.com/s10102125/KeySwitch/releases) 確認版本。
+1. 從 [Releases](https://github.com/s10102125/LAYR/releases) 確認版本。
 2. 進入 Keyboard Studio → 設定與診斷，選「唯讀相容性掃描」。報告只含固定狀態及裝置節點數量，非實體鍵盤數量；不會停用任何裝置。
 3. 檢查報告並使用「複製診斷」或「匯出 TXT」。
-4. 在 [Issues](https://github.com/s10102125/KeySwitch/issues/new/choose) 選擇問題、相容性或功能建議模板。填寫型號、Windows 版本、可重現步驟、通過或未測試項目。
+4. 在 [Issues](https://github.com/s10102125/LAYR/issues/new/choose) 選擇問題、相容性或功能建議模板。填寫型號、Windows 版本、可重現步驟、通過或未測試項目。
 5. 請勿公開 settings.json、原始日誌、個人路徑、裝置唯一識別、快捷文字或截圖。
 
 回報只代表實際測試的個別硬體組合，不自動擴大驅動支援範圍。
@@ -25,4 +25,4 @@
 
 [HP 實機驗收清單](tests/HP-acceptance.md) · [完整說明](src/使用說明.txt) · [版本日誌](CHANGELOG.md)
 
-正式發布前的驗收標準：[RELEASE-READINESS.md](RELEASE-READINESS.md)。4.0.0 維持 Beta，不能視為所有硬體已相容。
+正式發布前的驗收標準：[RELEASE-READINESS.md](RELEASE-READINESS.md)。4.0.1 維持 Beta，不能視為所有硬體已相容。

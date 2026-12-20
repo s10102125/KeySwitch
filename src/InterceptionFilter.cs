@@ -1,4 +1,4 @@
-﻿// LAYR 4.0.0 beta experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 4.0.1 beta experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -20,10 +20,30 @@ namespace KeySwitch23
         public bool IsFailure {get;private set;}
         public RecoveryNotification(int serial,string title,string detail,bool failure=false){Serial=serial;Title=title;Detail=detail;IsFailure=failure;}
     }
+    // Bounded thread-safe FIFO: a rapid enable/release must not overwrite an undisplayed event.
+    public sealed class FilterNoticeQueue {
+        private readonly Queue<RecoveryNotification> pending=new Queue<RecoveryNotification>();
+        private readonly object sync=new object();
+        private RecoveryNotification latest;
+        public RecoveryNotification Latest {get{lock(sync)return latest;}}
+        public void Publish(RecoveryNotification notice){
+            if(notice==null)return;
+            lock(sync){if(pending.Count>=32)pending.Dequeue();pending.Enqueue(notice);latest=notice;}
+        }
+        public RecoveryNotification[] Drain(){
+            lock(sync){var result=pending.ToArray();pending.Clear();return result;}
+        }
+        public void Clear(){lock(sync){pending.Clear();latest=null;}}
+    }
     // Only notification timing is debounced; recovery itself is immediate.
     public sealed class ConnectionNoticeTracker {
-        private bool recovering;
+        private bool recovering,initialPublished;
         private long stableSince=-1;
+        // First confirmed shield gets its own event. Later restarts require stable reconnection.
+        public string ProtectionConfirmed(long now){
+            if(!initialPublished){initialPublished=true;recovering=false;stableSince=-1;return "initial";}
+            return Protected(now)?"reconnected":null;
+        }
         public bool Disconnected(){
             stableSince=-1;
             if(recovering)return false;
@@ -57,24 +77,40 @@ namespace KeySwitch23
         public bool ReleaseFailed {get{return releaseFailed;}}
         private bool powerSubscribed;
         private int noticeSerial;
-        private volatile RecoveryNotification notification;
-        public RecoveryNotification Notification {get{return notification;}}
+        private readonly FilterNoticeQueue notifications=new FilterNoticeQueue();
+        public RecoveryNotification Notification {get{return notifications.Latest;}}
+        public RecoveryNotification[] DrainNotifications(){return notifications.Drain();}
         // Pure message construction, independently tested without a driver.
         public static RecoveryNotification RecoveryMessage(int serial,string reason,bool released){
             if(!released)return new RecoveryNotification(serial,"內建鍵盤恢復未確認","請使用緊急恢復或重新開機。",true);
-            string title=reason=="usb-missing"?"外接鍵盤已斷開":reason=="bluetooth-unconfirmed"?"藍牙鍵盤未確認連線":reason=="pause"?"已暫停鍵盤屏蔽":reason=="power"?"睡眠／喚醒安全暫停":"裝置連線已變更";
+            string title=reason=="usb-missing"?"外接鍵盤已斷開":reason=="bluetooth-unconfirmed"?"藍牙鍵盤未確認連線":reason=="pause"?"已取消鍵盤屏蔽":reason=="power"?"睡眠／喚醒安全暫停":reason=="auto-error"?"屏蔽已自動停止":"裝置變更，已暫時解除屏蔽";
             return new RecoveryNotification(serial,title,"LAYR 已解除內建鍵盤輸入屏蔽。");
         }
-        private void PublishRecovery(string reason){
-            if(releaseFailed||!recoveryPending)return;
+        public static RecoveryNotification ProtectionMessage(int serial,string kind){
+            return kind=="reconnected"?new RecoveryNotification(serial,"外接鍵盤已重新連線","已重新確認內建鍵盤屏蔽。"):new RecoveryNotification(serial,"內建鍵盤屏蔽已啟用","已確認屏蔽；請確認外接鍵盤正常。");
+        }
+        public static RecoveryNotification SessionEndMessage(int serial,string reason,string error){
+            if(reason=="auto-error")return new RecoveryNotification(serial,"屏蔽未啟用或已停止",String.IsNullOrEmpty(error)?"請檢查 LAYR 狀態後重新啟用。":error,true);
+            if(reason=="power")return new RecoveryNotification(serial,"睡眠／喚醒安全暫停","未維持屏蔽，請手動重新啟用。");
+            return new RecoveryNotification(serial,"已取消鍵盤屏蔽","已暫停屏蔽；請確認內建鍵盤可用。");
+        }
+        private void PublishProtection(long now){
+            string notice=notices.ProtectionConfirmed(now);
+            if(notice!=null)notifications.Publish(ProtectionMessage(++noticeSerial,notice));
+        }
+        private bool PublishRecovery(string reason){
+            if(releaseFailed||!recoveryPending)return false;
             recoveryPending=false;
-            if(reason=="pause"||reason=="power"||notices.Disconnected())
-                notification=RecoveryMessage(++noticeSerial,reason,true);
+            if(reason=="pause"||reason=="power"||reason=="auto-error"||notices.Disconnected()){
+                notifications.Publish(RecoveryMessage(++noticeSerial,reason,true));return true;
+            }
+            return false;
         }
         private void PublishFailure(){
             releaseFailed=true;recoveryPending=false;
-            if(notification==null||notification.Title!="內建鍵盤恢復未確認")
-                notification=RecoveryMessage(++noticeSerial,"failure",false);
+            var last=notifications.Latest;
+            if(last==null||last.Title!="內建鍵盤恢復未確認")
+                notifications.Publish(RecoveryMessage(++noticeSerial,"failure",false));
         }
         private int deviceRevision;
         public bool IsAwaitingProof { get { return awaitingProof; } }
@@ -101,7 +137,7 @@ namespace KeySwitch23
         public void Start()
         {
             if(running)throw new InvalidOperationException("已經執行中。");
-            stop=false;powerPause=false;releaseFailed=false;notices=new ConnectionNoticeTracker();running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notification=null;noticeSerial=0;
+            stop=false;powerPause=false;releaseFailed=false;notices=new ConnectionNoticeTracker();running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notifications.Clear();noticeSerial=0;
             // The system power event reaches a C# callback even if the WinForms timer is busy.
             try{Microsoft.Win32.SystemEvents.PowerModeChanged+=OnPowerMode;powerSubscribed=true;}catch{powerSubscribed=false;}
             try{worker=new Thread(Run);worker.IsBackground=true;worker.Name="KeySwitch HP keyboard filter";worker.Start();}
@@ -229,6 +265,7 @@ namespace KeySwitch23
             IntPtr context=IntPtr.Zero,stroke=IntPtr.Zero;
             int target=0;
             Api api=null;
+            string terminalError=null;
             try
             {
                 status="正在檢查驅動及指定外接鍵盤…";
@@ -275,7 +312,8 @@ namespace KeySwitch23
                                 Release(api,ref context,ref target);
                                 proofKey=-1;proofDeadline=0;
                             }
-                            if(!valid)PublishRecovery(externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
+                            // Even a successful rescan must announce a prior temporary release.
+                            if(recoveryPending)PublishRecovery(valid||externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
                             // Slow safety fallback even if USB notifications are not delivered.
                             nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
                         }
@@ -351,10 +389,12 @@ namespace KeySwitch23
                         }else{
                             awaitingProof=false;blocked=true;proofDeadline=0;provedInSession=true;recoveryPending=false;
                             status=String.Format("外接鍵盤已確認連接・HP 內建鍵盤屏蔽中 (0x{0:X4})",accepted);
+                            PublishProtection(watch.ElapsedMilliseconds);
                         }
                     }
-                    if(blocked&&valid&&now-lastSafe<=2100 && notices.Protected(watch.ElapsedMilliseconds))
-                        notification=new RecoveryNotification(++noticeSerial,"外接鍵盤已重新連線","已重新確認 HP 內建鍵盤輸入屏蔽。");
+                    if(blocked&&valid&&ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100)){
+                        PublishProtection(watch.ElapsedMilliseconds);
+                    }
                     if(context!=IntPtr.Zero){
                         if(awaitingProof&&proofDeadline>0&&watch.ElapsedMilliseconds>proofDeadline)
                             throw new InvalidOperationException("驅動回讀 0x0000，未收到內建按鍵訊號，已解除屏蔽。");
@@ -380,6 +420,7 @@ namespace KeySwitch23
                                             proofKey=-1;proofDeadline=0;awaitingProof=false;
                                             blocked=true;provedInSession=true;recoveryPending=false;
                                             status="外接鍵盤已確認連接・已驗證內建鍵盤實際輸入屏蔽";
+                                            PublishProtection(watch.ElapsedMilliseconds);
                                         }
                                     }
                                 }
@@ -392,10 +433,29 @@ namespace KeySwitch23
                     }
                 }
                 status=powerPause?"睡眠／喚醒或系統時間異常，已要求安全解除屏蔽；請手動重新啟用。":"已要求暫停鍵盤屏蔽";
-            }catch(Exception e){status="屏蔽已停止："+e.GetBaseException().Message;}
+            }catch(Exception e){terminalError=e.GetBaseException().Message;status="屏蔽已停止："+terminalError;}
             finally
             {
-                if(api!=null){try{Release(api,ref context,ref target);PublishRecovery(powerPause?"power":StopRequested()?"pause":"device-check");if(releaseFailed)status="解除屏蔽未確認，請重新開機並移除驅動。";else if(powerPause)status="睡眠／喚醒安全暫停・請手動重新啟用";else if(StopRequested())status="已暫停・內建鍵盤未屏蔽";}catch{status="解除屏蔽未確認，請重新開機並移除驅動。";PublishFailure();}api.Dispose();}
+                string reason=powerPause?"power":StopRequested()?"pause":terminalError!=null?"auto-error":"device-check";
+                bool published=false;
+                if(api!=null){
+                    try{
+                        Release(api,ref context,ref target);
+                        if(reason=="auto-error"&&recoveryPending){
+                            recoveryPending=false;
+                            notifications.Publish(new RecoveryNotification(++noticeSerial,"屏蔽已自動停止","已解除輸入屏蔽；"+terminalError,true));
+                            published=true;
+                        }else published=PublishRecovery(reason);
+                        if(releaseFailed)status="解除屏蔽未確認，請重新開機並移除驅動。";
+                        else if(powerPause)status="睡眠／喚醒安全暫停・請手動重新啟用";
+                        else if(StopRequested())status="已暫停・內建鍵盤未屏蔽";
+                    }catch{status="解除屏蔽未確認，請重新開機並移除驅動。";PublishFailure();}
+                    api.Dispose();
+                }
+                if(!releaseFailed){
+                    if(reason=="auto-error"&&!published)notifications.Publish(SessionEndMessage(++noticeSerial,reason,terminalError));
+                    else if(!published&&(reason=="pause"||reason=="power"))notifications.Publish(SessionEndMessage(++noticeSerial,reason,""));
+                }
                 if(stroke!=IntPtr.Zero)Marshal.FreeHGlobal(stroke);
                 UnsubscribePower();blocked=false;awaitingProof=false;running=false;
             }

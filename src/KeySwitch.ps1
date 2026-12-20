@@ -317,7 +317,8 @@ $script:armed=$false
 $script:baseline=$null
 $script:filter=$null
 $script:filterLast=''
-$script:filterNoticeSerial=0
+$script:filterNoticeQueue=New-Object 'System.Collections.Generic.Queue[object]'
+$script:filterNoticeNext=0L
 $script:closing=$false
 $script:exitWatch=$null
 $script:filterRecoveryFailed=$false
@@ -350,7 +351,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.0 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.1 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -404,7 +405,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.0 Beta' 627 26 125 26
+$ver=Label '4.0.1 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -794,9 +795,12 @@ namespace KeySwitch21 {
                 // Only the configured Insert screenshot pair bypasses MOD_WIN registration.
                 // Preserve all unrelated key combinations, do not inspect characters or intercept Win itself.
                 if(screenshotPair){
-                  int action=ScreenshotAction(key,ExactModifiers(),data.Flags,screenshotClipboard,true,screenshotSnip);
+                  uint mods=ExactModifiers();
+                  int action=ScreenshotAction(key,mods,data.Flags,screenshotClipboard,true,screenshotSnip);
                   if(action!=0&&PostMessage(target,WM_SCREENSHOT,new IntPtr(action),new IntPtr(generation))){
-                    held.Add(key);return new IntPtr(1);
+                    held.Add(key);
+                    if(action==2)HotkeyWindow.TryMaskScreenshotStartMenu(key,mods,data.Flags);
+                    return new IntPtr(1);
                   }
                   return CallNextHookEx(IntPtr.Zero,code,w,l);
                 }
@@ -878,7 +882,7 @@ namespace KeySwitch21 {
       var result=new ReleaseCheckResult{Version=tag};
       if(tag==null)return result;
       string name="LAYR-Setup-v"+tag.Substring(1).Replace("-beta","")+"-x64.exe";
-      string canonical="https://github.com/s10102125/KeySwitch/releases/download/"+tag+"/"+name;
+      string canonical="https://github.com/s10102125/LAYR/releases/download/"+tag+"/"+name;
       var parser=new System.Web.Script.Serialization.JavaScriptSerializer();parser.MaxJsonLength=1048576;
       foreach(object item in (object[])parser.DeserializeObject(json)){
         var row=item as Dictionary<string,object>;object tagValue,assets,draft;
@@ -908,7 +912,7 @@ namespace KeySwitch21 {
     public static System.Threading.Tasks.Task<ReleaseCheckResult> Start() {
       return System.Threading.Tasks.Task.Factory.StartNew(delegate {
         try{
-          var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/s10102125/KeySwitch/releases?per_page=10");
+          var request=(System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.github.com/repos/s10102125/LAYR/releases?per_page=10");
           request.UserAgent="LAYR-UpdateCheck";request.Accept="application/vnd.github+json";request.Timeout=8000;request.ReadWriteTimeout=8000;request.AllowAutoRedirect=false;
           using(var response=request.GetResponse())using(var stream=response.GetResponseStream())using(var reader=new StreamReader(stream)){
             char[] buffer=new char[4096];var output=new System.Text.StringBuilder();int n;
@@ -954,13 +958,14 @@ namespace KeySwitch21 {
       heightAdjust(canOpen);
       ShowAtCorner(ok?(save?5000:3000):7500);
     }
+    public int BottomOffset {get;set;}
     public void PresentStatus(string category,string title,string message){
       mark.Text="LAYR  /  "+category;output=null;heading.Text=title;detail.Text=message;folder.Visible=false;
       ClientSize=new Size(360,98);ShowAtCorner(5000);
     }
     void ShowAtCorner(int duration){
       Rectangle area=Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
-      Location=new Point(Math.Max(area.Left,area.Right-Width-12),Math.Max(area.Top,area.Bottom-Height-12));
+      Location=new Point(Math.Max(area.Left,area.Right-Width-12),Math.Max(area.Top,area.Bottom-Height-12-BottomOffset));
       if(!Visible)Show();
       timer.Stop();timer.Interval=duration;timer.Start();
     }
@@ -994,6 +999,22 @@ namespace KeySwitch21 {
     int screenshotGeneration, screenshotCount;
     public static int ScreenshotHookAction(uint key,uint mods,uint flags,bool clipboard,bool save){return FunctionRowHook.ScreenshotAction(key,mods,flags,clipboard,save);}
     public static int SnippingHookAction(uint key,uint mods,uint flags,bool snip,bool save){return FunctionRowHook.ScreenshotAction(key,mods,flags,false,save,snip);}
+    // When a low-level hook eats Insert, Windows otherwise sees a lone Win key.
+    // The unassigned VK E8 down/up pair marks this one accepted Win+Insert chord.
+    // No synthetic Windows-key events and no interception of the physical Win key.
+    public static ushort[] ScreenshotStartMaskKeys(uint key,uint mods,uint flags,bool save,bool posted){
+      if(!posted||FunctionRowHook.ScreenshotAction(key,mods,flags,false,save)!=2)return new ushort[0];
+      return new ushort[]{0xE8,0xE8};
+    }
+    internal static void TryMaskScreenshotStartMenu(uint key,uint mods,uint flags){
+      try{
+        ushort[] keys=ScreenshotStartMaskKeys(key,mods,flags,true,true);
+        if(keys.Length!=2||FunctionRowHook.ExactModifiers()!=8||GetAsyncKeyState(0xE8)<0)return;
+        Input down=SnipKey(keys[0],false),up=SnipKey(keys[1],true);
+        uint sent=SendInput(2,new[]{down,up},Marshal.SizeOf(typeof(Input)));
+        if(sent==1)SendInput(1,new[]{up},Marshal.SizeOf(typeof(Input)));
+      }catch{} // Masking is best-effort; a successful capture must still be delivered.
+    }
     [DllImport("user32.dll")] static extern int GetMessageTime();
     public void FunctionHeartbeat(){if(fnHook!=null)fnHook.Beat();if(screenshotHook!=null)screenshotHook.Beat();advancedHeartbeat=Stopwatch.GetTimestamp();}
     CaptureBox probePlain, probeReturn;
@@ -1434,7 +1455,7 @@ namespace KeySwitch21 {
       }
       snipTimer.Start();
     }
-    static ScreenshotToast feedback;
+    static ScreenshotToast feedback, keyboardFeedback;
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
     static void HideCaptureFeedback(){
       if(feedback!=null&&feedback.Visible){try{feedback.Dismiss();DwmFlush();}catch{}}
@@ -1450,6 +1471,10 @@ namespace KeySwitch21 {
     }
     public static bool ShowDeviceFeedback(string category,string title,string message){
       try{
+        if(category=="鍵盤切換"){
+          if(keyboardFeedback==null||keyboardFeedback.IsDisposed)keyboardFeedback=new ScreenshotToast{BottomOffset=126};
+          keyboardFeedback.PresentStatus(category,title,message);return true;
+        }
         if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
         feedback.PresentStatus(category,title,message);return true;
       }catch{return false;}
@@ -1546,7 +1571,7 @@ namespace KeySwitch21 {
       }
       base.WndProc(ref m);
     }
-    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(feedback!=null){feedback.Dispose();feedback=null;}DestroyHandle(); }
+    public void Dispose() { Stop();gestureTimer.Dispose();if(snipTimer!=null){snipTimer.Dispose();snipTimer=null;}if(feedback!=null){feedback.Dispose();feedback=null;}if(keyboardFeedback!=null){keyboardFeedback.Dispose();keyboardFeedback=null;}DestroyHandle(); }
   }
 }
 '@
@@ -1729,7 +1754,7 @@ function Update-Shot([switch]$Force){
       return
     }
     $script:shotWanted=$wanted
-    if(!$requested){$script:shotHelper.Stop();$shotStatus.Text=if($waiting){'指定外接鍵盤未連接，快捷鍵已暫停。'}else{'快捷鍵已關閉。'};return}
+    if(!$requested){$script:shotHelper.Stop();$shotStatus.Text=if($waiting){'指定外接鍵盤連線未確認，快捷鍵暫停；請檢查連線或重新選擇裝置。'}else{'快捷鍵已關閉。'};return}
     $activation=Activate-ShortcutSet $script:shotHelper $rules $fnRules $advRules
     $script:shotActivationFailed=!$activation.OK
     $script:lastAdvancedWarning=''
@@ -2825,7 +2850,7 @@ $sLanguage=Studio-Combo $settingsTab 275 92 235 @('zh-TW','en-US')
 $sSave=Studio-Button $settingsTab (L '儲存偏好' 'Save preferences') 532 91 180 34
 $null=Studio-Label $settingsTab (L '變更主題／語言後，下次重新開啟程式時套用。舊版驅動警示維持繁中。' 'Theme/language apply after restart. Legacy driver warnings remain in Traditional Chinese.') 18 132 808 32
 $noticeCapture=Studio-Check $settingsTab (L '截圖成功通知' 'Capture success notices') 18 170 270
-$noticeConnection=Studio-Check $settingsTab (L '連線／恢復成功通知' 'Connection success notices') 295 170 400
+$noticeConnection=Studio-Check $settingsTab (L '屏蔽啟用／解除通知' 'Blocking / recovery notices') 295 170 400
 $null=Studio-Label $settingsTab (L '失敗及安全警告仍會顯示。' 'Failure and safety warnings remain visible.') 18 200 808 25
 $null=Studio-Label $settingsTab (L '版本更新' 'Software updates') 18 231 808 28
 $sAuto=Studio-Check $settingsTab (L '啟動時向 GitHub 查詢新版（不自動下載）' 'Check GitHub on startup; never auto-download') 18 261 808
@@ -2833,7 +2858,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.0 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.1 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2880,7 +2905,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.0 Beta'
+    'LAYR 4.0.1 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -2934,7 +2959,7 @@ $sOpen.Add_Click({
     if($script:availableRelease -and $script:availableRelease.DownloadUrl){
       Start-Process $script:availableRelease.DownloadUrl
       $sUpdateStatus.Text='已請求瀏覽器下載；完成後可核對 SHA-256，再恢復並離開 LAYR 後手動安裝。'
-    }else{Start-Process 'https://s10102125.github.io/KeySwitch/'}
+    }else{Start-Process 'https://s10102125.github.io/LAYR/'}
   }catch{$sUpdateStatus.Text=$_.Exception.Message}
 })
 $sVerify.Add_Click({
@@ -2948,7 +2973,7 @@ $sVerify.Add_Click({
     }else{$sUpdateStatus.Text='SHA-256 或大小不符，請勿執行；請重新下載。';Notice '檔案驗證失敗，請勿安裝。' 'Warning'}
   }catch{$sUpdateStatus.Text=$_.Exception.Message}finally{$dlg.Dispose()}
 })
-$sHelp.Add_Click({try{Start-Process 'https://github.com/s10102125/KeySwitch/issues/new/choose'}catch{$studioStatus.Text=(L '無法開啟問題回報網頁。' 'Could not open issue page.')}})
+$sHelp.Add_Click({try{Start-Process 'https://github.com/s10102125/LAYR/issues/new/choose'}catch{$studioStatus.Text=(L '無法開啟問題回報網頁。' 'Could not open issue page.')}})
 $sRefresh.Add_Click({Start-DiagnosticScan})
 $sCopy.Add_Click({try{Refresh-Diagnostics;[Windows.Forms.Clipboard]::SetText($sDiag.Text);$studioStatus.Text=(L '已複製安全診斷，分享前請先檢查。' 'Diagnostics copied. Review before sharing.')}catch{$studioStatus.Text=(L '無法複製，請重試。' 'Copy failed. Try again.')}})
 $sExport.Add_Click({
@@ -2970,7 +2995,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.0'){
+    if($latest -gt [version]'4.0.1'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3179,8 +3204,17 @@ function Pause-UI([switch]$All){
   $steps+= {Save-Config}
   try{
     Invoke-RecoverySteps $steps
-    if($All){State '已要求解除輸入屏蔽；全部自訂快捷鍵已暫停，規則仍保留。'}else{State '已要求解除輸入屏蔽。'}
-  }catch{State ("恢復未確認：$($_.Exception.Message)");Show-Window}
+    if($All){
+      State '已要求解除輸入屏蔽；全部自訂快捷鍵已暫停，規則仍保留。'
+      if(!$script:filter){
+        if($script:filterRecoveryFailed){Queue-KeyboardNotice ([pscustomobject]@{Title='內建鍵盤恢復未確認';Detail='請使用緊急恢復或重新開機。';IsFailure=$true})}
+        else{Queue-KeyboardNotice ([pscustomobject]@{Title='已取消鍵盤屏蔽';Detail='屏蔽已暫停；請確認內建鍵盤可用。';IsFailure=$false})}
+      }
+    }else{State '已要求解除輸入屏蔽。'}
+  }catch{
+    State ("恢復未確認：$($_.Exception.Message)");Show-Window
+    if($All -and !$script:filter){Queue-KeyboardNotice ([pscustomobject]@{Title='恢復未確認';Detail=$_.Exception.Message;IsFailure=$true})}
+  }
 }
 # No UI blocking while a normal exit waits for the driver worker.
 function Exit-RecoveryDecision([bool]$running,[bool]$failed,[long]$elapsed){
@@ -3188,16 +3222,27 @@ function Exit-RecoveryDecision([bool]$running,[bool]$failed,[long]$elapsed){
   if($elapsed -ge 5000){return 'Timeout'}
   return 'Wait'
 }
-function Show-FilterNotice{
-  if(!$script:filter){return}
-  $notice=$script:filter.Notification
-  if($notice -and $notice.Serial -ne $script:filterNoticeSerial){
-    $script:filterNoticeSerial=$notice.Serial
-    if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
-    $shown=$false
-    if($script:shotHelper){$shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail)}
-    if(!$shown){$icon=if($notice.IsFailure){[Windows.Forms.ToolTipIcon]::Warning}else{[Windows.Forms.ToolTipIcon]::Info};$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,$icon)}
+function Queue-KeyboardNotice($notice){
+  if(!$notice){return}
+  if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
+  if($notice.IsFailure){
+    # A terminal safety warning must not wait behind or be followed by stale successes.
+    $script:filterNoticeQueue.Clear();$script:filterNoticeNext=0L
   }
+  if($script:filterNoticeQueue.Count -ge 32){[void]$script:filterNoticeQueue.Dequeue()}
+  $script:filterNoticeQueue.Enqueue($notice)
+}
+function Show-FilterNotice{
+  if($script:filter){foreach($notice in $script:filter.DrainNotifications()){Queue-KeyboardNotice $notice}}
+  if(!$script:filterNoticeQueue.Count){return}
+  $now=[Diagnostics.Stopwatch]::GetTimestamp()
+  if($now -lt $script:filterNoticeNext){return}
+  $notice=$script:filterNoticeQueue.Dequeue()
+  if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
+  $shown=$false
+  if($script:shotHelper){$shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail)}
+  if(!$shown){$icon=if($notice.IsFailure){[Windows.Forms.ToolTipIcon]::Warning}else{[Windows.Forms.ToolTipIcon]::Info};$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,$icon)}
+  $script:filterNoticeNext=$now+([Diagnostics.Stopwatch]::Frequency*2)
 }
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=120
@@ -3217,8 +3262,8 @@ $timer.Add_Tick({
     }
     if($script:filter){$script:filter.NotifyDeviceChange()}
   }
-  if(!$script:filter){return}
   Show-FilterNotice
+  if(!$script:filter){return}
   $message=$script:filter.Status
   if($message -ne $script:filterLast){
     $script:filterLast=$message;State $message
@@ -3288,11 +3333,11 @@ $bArm.Add_Click({
     Save-Config
     Remove-Item -LiteralPath $pause -Force -ErrorAction SilentlyContinue
     if(Test-Path -LiteralPath $pause){throw '無法解除暫停旗標。'}
-    $script:filter=$session;$script:filterLast='';$script:filterNoticeSerial=0
+    $script:filter=$session;$script:filterLast=''
     $session.Start();$script:armed=$true
     $test.Clear()
     State '正在檢查過濾驅動及指定鍵盤…'
-  }catch{State "無法啟用：$($_.Exception.Message)"}
+  }catch{State "無法啟用：$($_.Exception.Message)";Queue-KeyboardNotice ([pscustomobject]@{Title='無法啟用屏蔽';Detail=$_.Exception.Message;IsFailure=$true})}
 })
 
 $startup.Add_CheckedChanged({

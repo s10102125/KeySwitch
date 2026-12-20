@@ -10,7 +10,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.0.0 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.0.1 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -82,13 +82,18 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 發布流程新增 ZIP 每個成員與原始檔逐一 SHA-256 核對、缺檔／重複／額外檔拒絕，以及安裝包內嵌資源驗證。詳見 [4.0 發布驗收與待驗項目](RELEASE-READINESS.md)。
 - 4.0.0 仍為 Beta 預發布，未取得程式碼簽章，也未完成 HP 實機驗收；不是正式穩定版。
 
+## 4.0.1 截圖與屏蔽通知
+- 專用 Win + Ins 存檔規則嘗試抑制放開 Win 鍵時的開始功能表，不改變其他 Win 組合；需實機驗證 Windows Shell 行為。
+- 屏蔽成功、已解除、手動取消、睡眠安全暫停及穩定重連均有對應通知；警告不受通知偏好限制。截圖及鍵盤通知分開顯示，快速重複事件去重。程式崩潰、強制終止或 Windows 關閉時無法保證通知。
+- 在鍵盤工作室 → 設定與診斷可控制屏蔽啟用／解除通知（保留原偏好）。若指定外接鍵盤未確認連線，快捷鍵維持安全暫停；重選正確裝置，或在確定需要全域快捷鍵時取消連線限定。
+
 ## 下載
 
-**[LAYR 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
+**[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.0.0（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v4.0.0-beta/LAYR-Setup-v4.0.0-x64.exe) — 單一安裝程式。
-- [v4.0.0 ZIP 備用安裝包](downloads/LAYR-v4.0.0-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
-- [舊版 v3.5.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
+- [LAYR Setup v4.0.1（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.1-beta/LAYR-Setup-v4.0.1-x64.exe) — 單一安裝程式。
+- [v4.0.1 ZIP 備用安裝包](downloads/LAYR-v4.0.1-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
 
@@ -196,6 +201,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.0.1 | Win+Ins 開始功能表抑制、屏蔽啟用／解除通知（Beta） |
 | 4.0.0 | 安全復原分離、驅動觀察與解除驗證、完整發布包檢查（Beta） |
 | 3.8.7 | 停用範本、快捷鍵總覽、可自訂本機截圖資料夾 |
 | 3.8.6 | 快捷鍵搜尋、複製草稿及同設定檔安全單步復原 |
@@ -236,4 +242,4 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 - [Interception 1.0.1](https://github.com/oblitum/Interception/releases/tag/v1.0.1) — 第三方驅動來源，未包含在本專案下載包。
 - [Interception 已知限制](https://github.com/evilC/AutoHotInterception#known-issues)
 
-如遇到問題，請依 [使用支援](SUPPORT.md) 產生安全診斷，並使用 [GitHub Issues 回報模板](https://github.com/s10102125/KeySwitch/issues/new/choose)。請勿公開原始設定或日誌。
+如遇到問題，請依 [使用支援](SUPPORT.md) 產生安全診斷，並使用 [GitHub Issues 回報模板](https://github.com/s10102125/LAYR/issues/new/choose)。請勿公開原始設定或日誌。

@@ -62,6 +62,19 @@ if([KeySwitch21.HotkeyWindow]::ScreenshotHookAction(65,8,0,$true,$true) -ne 0 -o
    [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,0,0,$false,$true) -ne 0 -or
    [KeySwitch21.HotkeyWindow]::ScreenshotHookAction(45,8,0,$true,$false) -ne 0){throw 'Screenshot routing safety gate regression'}
 Write-Host 'Exact Insert / Win+Insert routing passed (synthetic input, no hooks installed).'
+if(([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,0,$true,$true) -join ',') -ne '232,232'){throw 'Missing Win+Insert Start-menu mask plan'}
+foreach($mods in @(0,1,2,4,3,9,10,12,15)){
+    if(@([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,$mods,0,$true,$true)).Count){throw 'Unrelated chord masked'}
+}
+foreach($key in @(91,92,65)){
+    if(@([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys($key,8,0,$true,$true)).Count){throw 'Non-Insert key masked'}
+}
+if(@([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,16,$true,$true)).Count -or
+   @([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,2,$true,$true)).Count -or
+   @([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,0,$false,$true)).Count -or
+   @([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,0,$true,$false)).Count){throw 'Menu mask should be gated'}
+Write-Host 'Win+Insert Start-menu mask plan passed (synthetic inputs, no key injection).'
+
 if([KeySwitch21.HotkeyWindow]::SnippingHookAction(45,0,0,$true,$true) -ne 3 -or
    [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,8,0,$true,$true) -ne 2 -or
    [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,1,0,$true,$true) -ne 0 -or
@@ -84,6 +97,22 @@ if($tracker.Protected(1600) -or $tracker.Disconnected() -or $tracker.Protected(2
 if(!$tracker.Disconnected()){throw 'New disconnect was suppressed'}
 if([KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000000) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000001) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(10,0)){throw 'Power/time gap detection regression'}
 Write-Host 'Recovery/reconnect deduplication, flapping and power gap checks passed (synthetic state).'
+$initialTracker=New-Object KeySwitch23.ConnectionNoticeTracker
+if($initialTracker.ProtectionConfirmed(0) -ne 'initial' -or $initialTracker.ProtectionConfirmed(1)){throw 'First protection notification missing or repeated'}
+if(!$initialTracker.Disconnected() -or $initialTracker.Disconnected()){throw 'Recovery not deduplicated'}
+if($initialTracker.ProtectionConfirmed(100) -or $initialTracker.ProtectionConfirmed(1599) -or $initialTracker.ProtectionConfirmed(1600) -ne 'reconnected' -or $initialTracker.ProtectionConfirmed(1601)){throw 'Reconnection notice timing regression'}
+$initial=[KeySwitch23.HpInputFilter]::ProtectionMessage(1,'initial')
+$manual=[KeySwitch23.HpInputFilter]::RecoveryMessage(2,'pause',$true)
+$reconnected=[KeySwitch23.HpInputFilter]::ProtectionMessage(3,'reconnected')
+$errorNotice=[KeySwitch23.HpInputFilter]::SessionEndMessage(4,'auto-error','test error')
+if($initial.IsFailure -or $manual.IsFailure -or $reconnected.IsFailure -or !$errorNotice.IsFailure -or $manual.Title -eq $initial.Title -or $initial.Title -eq $reconnected.Title){throw 'Incorrect lifecycle message classification'}
+$queue=New-Object KeySwitch23.FilterNoticeQueue
+foreach($event in @($initial,$manual,$reconnected,$errorNotice)){$queue.Publish($event)}
+if($queue.Latest.Serial -ne 4 -or ((@($queue.Drain())|ForEach-Object {$_.Serial}) -join ',') -ne '1,2,3,4' -or @($queue.Drain()).Count){throw 'Notification FIFO regression'}
+$queue.Clear()
+if($queue.Latest){throw 'Notification reset regression'}
+Write-Host 'Blocking notification lifecycle, initial/reconnect deduplication and FIFO passed (synthetic state).'
+
 
 if(![KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,1600,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,1601,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,99,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(-1,0,1500)){throw 'Driver observation freshness regression'}
 if(![KeySwitch23.HpInputFilter]::IsClearedFilter(0) -or [KeySwitch23.HpInputFilter]::IsClearedFilter(1) -or [KeySwitch23.HpInputFilter]::IsClearedFilter(65535)){throw 'Driver clear-mask verification regression'}
@@ -347,7 +376,7 @@ $json='[{"tag_name":"v3.1.0-beta","draft":false},{"tag_name":"v3.5.0-beta","draf
 if([KeySwitch21.ReleaseCheck]::ParseLatest($json) -ne 'v3.5.0-beta'){throw 'Update parser regression'}
 # Exact trusted update asset, digest, size; no download or executable launch.
 $digest=('a'*64)
-$asset=[pscustomobject]@{name='LAYR-Setup-v9.1.2-x64.exe';browser_download_url='https://github.com/s10102125/KeySwitch/releases/download/v9.1.2-beta/LAYR-Setup-v9.1.2-x64.exe';digest=('sha256:'+$digest);size=12345;state='uploaded'}
+$asset=[pscustomobject]@{name='LAYR-Setup-v9.1.2-x64.exe';browser_download_url='https://github.com/s10102125/LAYR/releases/download/v9.1.2-beta/LAYR-Setup-v9.1.2-x64.exe';digest=('sha256:'+$digest);size=12345;state='uploaded'}
 $release=[pscustomobject]@{tag_name='v9.1.2-beta';draft=$false;assets=@($asset)}
 $releaseJson=@($release) | ConvertTo-Json -Depth 8 -Compress
 # Pipeline serialization collapses a singleton; force release-list JSON.

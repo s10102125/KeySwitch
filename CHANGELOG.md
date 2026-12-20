@@ -2,6 +2,15 @@
 
 本文件由新至舊記錄 LAYR（原名 KeyRelay、KeySwitch）的版本變更。每次發布都須記錄新增、修正、相容性影響及驗證狀態。早期版本依保留的程式及使用說明整理，不代表所有版本仍提供下載或已通過實機驗證。
 
+## v4.0.1 Beta
+
+- 同步已更名的 LAYR GitHub 儲存庫、下載頁及更新檢查網址。
+
+- 專用 Win+Ins 存檔成功排程後，僅在實體 Win 修飾鍵仍按住時嘗試發送無指派遮罩鍵，避免 Windows 把 Win 放開當成單獨按鍵而開啟開始功能表。普通 Win 與其他組合不攔截；遮罩失敗不阻止截圖。
+- 新增首次確認屏蔽、解除、手動取消、安全暫停及自動停止通知。重連仍須穩定 1.5 秒，解除不延遲；通知佇列避免快速狀態轉換覆蓋，安全警告優先，與截圖通知分開。
+- 「指定外接鍵盤未連接」更正為連線未確認，提示檢查裝置；不放寬安全閘門。保留原有快捷鍵及通知偏好。
+- 增加開始功能表遮罩計畫、屏蔽通知生命週期及佇列的合成測試；未驗證實體鍵盤、系統 Shell、驅動或崩潰後通知。維持 Beta。
+
 ## v4.0.0 Beta
 
 - 發布前收尾：緊急恢復各步驟獨立嘗試；任一旗標或舊版復原失敗時不略過其餘步驟，程式內暫停仍嘗試儲存已停用的設定。部分失敗以警告顯示。
@@ -100,7 +109,7 @@
 - USB 接收器不再存在、藍牙連線無法確認、或手動暫停時，僅在 LAYR 釋放過濾情境成功後顯示解除屏蔽通知；如果解除未確認，改顯示警告，不宣稱硬體已驗證。
 - 保留 HPQ8001、外接鍵盤身分驗證、驅動與安全復原機制。新增原生模式路由、固定按鍵序列、恢復與失敗通知訊息、雙模式範本的自動測試，不會在 CI 實際安裝驅動或送出系統快捷鍵。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/LAYR-v3.5.4-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/LAYR-v3.5.4-Beta.zip?raw=true)
 
 ## v3.5.3 Beta
 
@@ -110,7 +119,7 @@
 - 截圖成功或失敗時顯示右下角無焦點通知；存檔提示包含檔案路徑與開啟資料夾按鈕，系統匣亦可直接開啟 Windows 螢幕擷取畫面資料夾。再次截圖前隱藏舊通知。
 - 新增純邏輯辨識、規則範本、通知視窗控制項及既有 PNG 寫入測試；未在 CI 實際攔截鍵盤或擷取使用者螢幕。真實鍵盤、Win 鍵鎖定及實機通知相容性仍需測試。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/LAYR-v3.5.3-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/LAYR-v3.5.3-Beta.zip?raw=true)
 
 ## v3.5.2 Beta
 
@@ -120,7 +129,7 @@
 - 安裝程式包含並驗證 PNG 資源；更新與解除安裝處理新檔案。
 - 新增 Windows CI 實際 Logo 解碼及像素比對，而非只驗證圖示尺寸。未改動鍵盤管理功能、驅動、設定格式及安全限制。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/LAYR-v3.5.2-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/LAYR-v3.5.2-Beta.zip?raw=true)
 
 ## v3.5.1 Beta
 
@@ -131,7 +140,7 @@
 - 僅品牌與包裝調整；鍵盤屏蔽、自訂快捷鍵及 Fn 安全限制維持 v3.5.0。相容性仍以 HP Victus 15（HPQ8001）為主要開發目標，未完成實機驗證。
 - 安裝程式與 ZIP 由 Windows CI 驗證及發布；第三方驅動不會自動安裝，安裝程式未簽章。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/LAYR-v3.5.1-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/LAYR-v3.5.1-Beta.zip?raw=true)
 
 ## v3.5.0 Beta
 
@@ -149,9 +158,9 @@
 - 英文為介面預覽，舊版驅動和部分狀態訊息維持繁中；實際 Fn、手勢、應用程式啟動、USB／藍牙及其他品牌硬體需實機驗證。安裝程式未簽章。
 
 ### 驗證
-- [Windows 發布與驗證流程](https://github.com/s10102125/KeySwitch/actions/runs/50378248429) 通過：進階規則、雙擊／長按時間、前景應用程式範圍、更新資料解析、Studio UI 控制項、設定檔遷移與隔離、Fn 校正、藍牙安全、PNG、PowerShell/C# 編譯及安裝程式資源校驗。EXE、ZIP 與 SHA-256 已上傳。未安裝驅動或註冊實機全域攔截，未實際啟動應用程式。
+- [Windows 發布與驗證流程](https://github.com/s10102125/LAYR/actions/runs/50378248429) 通過：進階規則、雙擊／長按時間、前景應用程式範圍、更新資料解析、Studio UI 控制項、設定檔遷移與隔離、Fn 校正、藍牙安全、PNG、PowerShell/C# 編譯及安裝程式資源校驗。EXE、ZIP 與 SHA-256 已上傳。未安裝驅動或註冊實機全域攔截，未實際啟動應用程式。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/KeyRelay-v3.5.0-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/KeyRelay-v3.5.0-Beta.zip?raw=true)
 
 ## v3.1.0 Beta
 
@@ -168,9 +177,9 @@
 - HJ-821／其他硬體的實際 Fn 輸出、長按行為、遊戲及亮度介面需實機確認。安裝程式仍未簽章。
 
 ### 驗證
-- [Windows 發布及驗證流程](https://github.com/s10102125/KeySwitch/actions/runs/50375916368) 通過：功能列校正規則、衝突、注入與修飾鍵安全測試、PowerShell 語法、C# 編譯、藍牙安全、PNG 儲存、安裝程式內嵌資源校驗。EXE、ZIP、SHA-256 已發布；沒有安裝驅動、啟動全域攔截或執行實機測試。
+- [Windows 發布及驗證流程](https://github.com/s10102125/LAYR/actions/runs/50375916368) 通過：功能列校正規則、衝突、注入與修飾鍵安全測試、PowerShell 語法、C# 編譯、藍牙安全、PNG 儲存、安裝程式內嵌資源校驗。EXE、ZIP、SHA-256 已發布；沒有安裝驅動、啟動全域攔截或執行實機測試。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/KeyRelay-v3.1.0-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/KeyRelay-v3.1.0-Beta.zip?raw=true)
 
 ## v3.0.0 Beta
 
@@ -190,9 +199,9 @@
 - 安裝檔未數位簽章。真正 Fn 輸出、全域快捷鍵、藍牙及驅動需實機測試。
 
 ### 驗證
-- [Windows 自動驗證與打包](https://github.com/s10102125/KeySwitch/actions/runs/50372054779) 通過：快捷鍵規則、藍牙安全、PNG 儲存、C#／PowerShell 編譯及安裝程式內嵌資源校驗。已發布 EXE、ZIP 與 SHA-256；未執行實機安裝、全域註冊或驅動。
+- [Windows 自動驗證與打包](https://github.com/s10102125/LAYR/actions/runs/50372054779) 通過：快捷鍵規則、藍牙安全、PNG 儲存、C#／PowerShell 編譯及安裝程式內嵌資源校驗。已發布 EXE、ZIP 與 SHA-256；未執行實機安裝、全域註冊或驅動。
 
-[官方 Releases](https://github.com/s10102125/KeySwitch/releases) · [備用 ZIP](downloads/KeyRelay-v3.0.0-Beta.zip?raw=true)
+[官方 Releases](https://github.com/s10102125/LAYR/releases) · [備用 ZIP](downloads/KeyRelay-v3.0.0-Beta.zip?raw=true)
 
 ## v2.6.0 Beta
 
@@ -204,7 +213,7 @@
 - 掃描按鈕改為「斷開後掃描／連接後掃描」，並標記 USB、Bluetooth 分類。
 
 ### 驗證
-- [Windows 自動測試](https://github.com/s10102125/KeySwitch/actions/runs/50369717705) 已通過：藍牙裝置分類、連線狀態過期、配對但未連線、硬體識別、WinRT API 繫結、PNG 寫入及 C#／PowerShell 檢查。
+- [Windows 自動測試](https://github.com/s10102125/LAYR/actions/runs/50369717705) 已通過：藍牙裝置分類、連線狀態過期、配對但未連線、硬體識別、WinRT API 繫結、PNG 寫入及 C#／PowerShell 檢查。
 - 真實藍牙連線及過濾驅動仍需在實機驗證。
 
 ### 相容性
@@ -235,7 +244,7 @@
 - 截圖可獨立使用，不需安裝鍵盤過濾驅動。
 
 ### 驗證
-- [Windows 自動檢查](https://github.com/s10102125/KeySwitch/actions/runs/50367728595)：PowerShell 語法、C# 編譯、PNG 寫入均通過。
+- [Windows 自動檢查](https://github.com/s10102125/LAYR/actions/runs/50367728595)：PowerShell 語法、C# 編譯、PNG 寫入均通過。
 - HP Victus 15 的實體快捷鍵、USB 插拔及驅動相容性仍待完整實機驗證。
 
 [下載 v2.5.0 Beta](downloads/KeySwitch-v2.5.0-HP-Beta.zip?raw=true)
