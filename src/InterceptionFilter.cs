@@ -1,4 +1,4 @@
-﻿// LAYR 4.0.3 beta experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 4.0.4 beta experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;

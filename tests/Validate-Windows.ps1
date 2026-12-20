@@ -14,7 +14,7 @@ foreach ($file in $scripts) {
     }, $true)
     foreach ($match in $literalMatches) { $null = [regex]::new($match.Right.Value) }
     if ($file.Name -eq 'KeySwitch.ps1') {
-        foreach ($name in @('Safe-Id','Test-HpInternal')) {
+        foreach ($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Auto-ShieldDecision')) {
             $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             if (!$fn) { throw "Missing function $name" }
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -23,6 +23,21 @@ foreach ($file in $scripts) {
             !(Test-HpInternal 'acpi\ven_hpq&dev_8001\test') -or
             (Test-HpInternal 'USB\VID_1234&PID_5678\test') -or
             (Test-HpInternal 'ACPI\HPQ80010\test')) { throw 'HP device identification regression' }
+        $approved=[pscustomobject]@{Internal='ACPI\HPQ8001\test';External='HID\VID_1234&PID_5678\test';ExternalKind='USB';AutoShield=$true;AutoShieldInternal='ACPI\HPQ8001\test';AutoShieldExternal='HID\VID_1234&PID_5678\test';AutoShieldKind='USB'}
+        if((Auto-ShieldDecision $approved $false $false $false $true) -ne 'Ready' -or
+           (Auto-ShieldDecision $approved $true $false $false $true) -ne 'Paused' -or
+           (Auto-ShieldDecision $approved $false $true $false $true) -ne 'Recovery' -or
+           (Auto-ShieldDecision $approved $false $false $true $true) -ne 'Recovery' -or
+           (Auto-ShieldDecision $approved $false $false $false $false) -ne 'Unavailable'){throw 'Automatic shielding safety gate regression'}
+        $approved.External='HID\VID_1234&PID_5678\changed'
+        if((Auto-ShieldDecision $approved $false $false $false $true) -ne 'Approval'){throw 'Auto shielding accepted unapproved device'}
+        $approved.External=$approved.AutoShieldExternal;$approved.ExternalKind='Bluetooth'
+        if(Test-ApprovedShieldPair $approved){throw 'Auto shielding accepted changed connection type'}
+        $approved.ExternalKind='USB';$approved.AutoShield='true'
+        if((Auto-ShieldDecision $approved $false $false $false $true) -ne 'Off'){throw 'Auto shielding accepted non-boolean opt-in'}
+        $approved.AutoShield=$false
+        if((Auto-ShieldDecision $approved $false $false $false $true) -ne 'Off'){throw 'Auto shielding is not opt-in'}
+        Write-Host 'Automatic shielding exact-pair approval, pause, crash, recovery and readiness gates passed.'
     }
     Write-Host "Syntax and literal regex checks OK: $($file.Name)"
 }
@@ -608,7 +623,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       Write-Host 'Read-only diagnostic compatibility counts, unknown Bluetooth, stale reports, export control and privacy passed.'
 
       # Execute the same complete backup validator and key preview used by the actual Studio.
-      $fixture=[pscustomobject]@{Internal='ACPI\HPQ8001\old';External='USB\VID_1234&PID_5678\old';Startup=$true;Armed=$true;AutoProfile=$true;Profiles=@($script:cfg.Profiles);ActiveProfile=$defaultId;DefaultProfile=$defaultId;Theme='Dark';Language='zh-TW';AutoUpdate=$false;CaptureNotices=$false;ConnectionNotices=$false;CaptureFolder='C:\imported-location'}
+      $fixture=[pscustomobject]@{Internal='ACPI\HPQ8001\old';External='USB\VID_1234&PID_5678\old';Startup=$true;Armed=$true;AutoShield=$true;AutoShieldInternal='ACPI\HPQ8001\old';AutoShieldExternal='USB\VID_1234&PID_5678\old';AutoShieldKind='USB';AutoProfile=$true;Profiles=@($script:cfg.Profiles);ActiveProfile=$defaultId;DefaultProfile=$defaultId;Theme='Dark';Language='zh-TW';AutoUpdate=$false;CaptureNotices=$false;ConnectionNotices=$false;CaptureFolder='C:\imported-location'}
       $fixture.Profiles[0].ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'))
       $fixture.Profiles[0].ShortcutsEnabled=$true
       $fixture.Profiles[0].AdvancedRules=@((AdvancedRuleTest 114 0 'Press' 'Text' 'private example' 'notepad.exe'))
@@ -618,7 +633,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $data=$serialized | ConvertFrom-Json
       $machine=[pscustomobject]@{Internal='ACPI\HPQ8001\local';External='USB\VID_1234&PID_5678\local';Startup=$false;CaptureFolder='C:\local-capture'}
       $restored=Convert-RestoreSettings $data $machine
-      if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices -or $restored.CaptureFolder -ne $machine.CaptureFolder){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
+      if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoShield -or $restored.AutoShieldInternal -or $restored.AutoShieldExternal -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices -or $restored.CaptureFolder -ne $machine.CaptureFolder){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
       if(@($restored.Profiles | Where-Object {$_.ShortcutsEnabled -or $_.AdvancedEnabled -or $_.FunctionRowsEnabled}).Count){throw 'Inactive profile restored enabled'}
       $summary=Get-KeyTestSummary 45 8 $restored
       if($summary -notmatch 'Win \+ Insert' -or $summary -notmatch 'Save PNG' -or $summary -notmatch '已停用'){throw 'Key test preview did not match Win+Insert'}

@@ -7,6 +7,7 @@ $pnp=Join-Path $env:SystemRoot 'System32\pnputil.exe'
 $config=Join-Path $dir 'settings.json'
 $journal=Join-Path $dir 'restore.json'
 $pause=Join-Path $dir 'paused.flag'
+$filterSessionFlag=Join-Path $dir 'filter-session.flag'
 $fnPause=Join-Path $dir 'function-paused.flag'
 $log=Join-Path $dir 'activity.log'
 $bootTask='KeySwitch - Boot Recovery'
@@ -73,6 +74,22 @@ function Safe-Id($id){ return ($id -is [string] -and $id.Length -gt 5 -and $id.L
 function Test-HpInternal($id){
   if(!(Safe-Id $id)){return $false}
   return ($id.StartsWith('ACPI\HPQ8001\',[System.StringComparison]::OrdinalIgnoreCase) -or $id.StartsWith('ACPI\VEN_HPQ&DEV_8001\',[System.StringComparison]::OrdinalIgnoreCase))
+}
+# Auto consent is bound to the exact locally verified pair, never a wildcard.
+function Test-ApprovedShieldPair($settings){
+  $a=[string]$settings.Internal;$b=[string]$settings.External;$kind=[string]$settings.ExternalKind
+  return ($settings.AutoShield -is [bool] -and $settings.AutoShield -and
+    (Test-HpInternal $a) -and (Safe-Id $b) -and $a -ne $b -and
+    $kind -in @('USB','Bluetooth') -and ($kind -ne 'USB' -or $b -match 'VID_[0-9A-F]{4}&PID_[0-9A-F]{4}') -and
+    $a -eq $settings.AutoShieldInternal -and $b -eq $settings.AutoShieldExternal -and $kind -eq $settings.AutoShieldKind)
+}
+function Auto-ShieldDecision($settings,[bool]$paused,[bool]$recovery,[bool]$unclean,[bool]$ready){
+  if($settings.AutoShield -isnot [bool] -or !$settings.AutoShield){return 'Off'}
+  if($paused){return 'Paused'}
+  if($recovery -or $unclean){return 'Recovery'}
+  if(!(Test-ApprovedShieldPair $settings)){return 'Approval'}
+  if(!$ready){return 'Unavailable'}
+  return 'Ready'
 }
 function Legacy-Device($id){
   if(!(Safe-Id $id)){return}
@@ -259,7 +276,7 @@ if($Uninstall){
     }
     if((Test-Path $folder) -and !(Get-ChildItem -LiteralPath $folder -Force)){Remove-Item -LiteralPath $folder -Force}
     Notice '已停止自動切換、移除開機排程與開始功能表捷徑。第三方 Interception 驅動需使用 DriverRemove.cmd 另外移除。'
-    foreach($name in @('KeySwitch.exe','KeySwitch.ico','LAYR-logo.png','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','function-paused.flag','install-in-progress.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
+    foreach($name in @('KeySwitch.exe','KeySwitch.ico','LAYR-logo.png','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','function-paused.flag','filter-session.flag','install-in-progress.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
       Remove-Item -LiteralPath (Join-Path $dir $name) -Force -ErrorAction SilentlyContinue
     }
     if((Test-Path $dir) -and !(Get-ChildItem -LiteralPath $dir -Force)){Remove-Item -LiteralPath $dir -Force}
@@ -307,7 +324,7 @@ if(!$script:cfg.PSObject.Properties['ShortcutRules']){
 if(!$script:cfg.PSObject.Properties['FunctionRows']){$script:cfg | Add-Member -NotePropertyName FunctionRows -NotePropertyValue @()}
 if(!$script:cfg.PSObject.Properties['FunctionRowsEnabled']){$script:cfg | Add-Member -NotePropertyName FunctionRowsEnabled -NotePropertyValue $false}
 if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Member -NotePropertyName ShortcutsEnabled -NotePropertyValue $true}
-foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=(!$script:firstLaunch)}).GetEnumerator()){
+foreach($property in (@{ExternalKind='';AutoShield=$false;AutoShieldInternal='';AutoShieldExternal='';AutoShieldKind='';AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=(!$script:firstLaunch)}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
 if(Test-Path -LiteralPath $fnPause){
@@ -318,6 +335,9 @@ $script:baseline=$null
 $script:filter=$null
 $script:filterLast=''
 $script:filterProofShown=$false
+$script:autoStartAttempted=$false
+$script:autoShieldSync=$false
+$script:autoShieldSession=$false
 $script:filterNoticeQueue=New-Object 'System.Collections.Generic.Queue[object]'
 $script:filterNoticeNext=0L
 $script:closing=$false
@@ -352,7 +372,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.3 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.4 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -406,7 +426,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.3 Beta' 627 26 125 26
+$ver=Label '4.0.4 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -430,7 +450,10 @@ $caption2.ForeColor=$muted
 $test=New-Object Windows.Forms.TextBox
 $test.Location=New-Object Drawing.Point(24,356);$test.Size=New-Object Drawing.Size(732,30);$test.BackColor=$surface;$test.ForeColor=$ink;$f.Controls.Add($test)
 $startup=New-Object Windows.Forms.CheckBox
-$startup.Text='登入時啟動（屏蔽仍需手動啟用）';$startup.Location=New-Object Drawing.Point(24,400);$startup.Size=New-Object Drawing.Size(560,28);$startup.Checked=[bool]$script:cfg.Startup;$f.Controls.Add($startup)
+$startup.Text='登入 Windows 時啟動';$startup.Location=New-Object Drawing.Point(24,400);$startup.Size=New-Object Drawing.Size(264,28);$startup.Checked=[bool]$script:cfg.Startup;$f.Controls.Add($startup)
+$autoShield=New-Object Windows.Forms.CheckBox
+$autoShield.Text='啟動 LAYR 時自動屏蔽（先手動驗證）';$autoShield.Location=New-Object Drawing.Point(295,400);$autoShield.Size=New-Object Drawing.Size(461,28);$autoShield.Checked=(Test-ApprovedShieldPair $script:cfg);$f.Controls.Add($autoShield)
+$autoShield.AccessibleDescription='只在已驗證的指定裝置組合自動啟用；首次須完成手動屏蔽。'
 $bArm=Button '啟用輸入屏蔽' 24 447 152 42
 $bStop=Button '緊急恢復／暫停' 186 447 154 42
 $bShot=Button '快捷鍵管理' 350 447 128 42
@@ -448,7 +471,7 @@ Name-Control $test '外接鍵盤輸入測試（不記錄）' 'External keyboard 
 Name-Control $status '鍵盤切換狀態' 'Keyboard switching status'
 Name-Control $scanProgress '裝置掃描進度' 'Device scan progress'
 $bStop.AccessibleDescription='解除內建鍵盤屏蔽並暫停。系統匣也有緊急恢復。'
-$i=0;foreach($ctl in @($bBase,$in,$bScan,$ex,$test,$startup,$bStop,$bStudio,$bGuide,$bShot,$bFn,$bArm,$bHide)){$ctl.TabIndex=$i;$i++}
+$i=0;foreach($ctl in @($bBase,$in,$bScan,$ex,$test,$startup,$autoShield,$bStop,$bStudio,$bGuide,$bShot,$bFn,$bArm,$bHide)){$ctl.TabIndex=$i;$i++}
 # No default button is permitted to arm a filter by pressing Enter in another field.
 $f.AcceptButton=$null
 
@@ -1979,7 +2002,7 @@ function FnButton($text,$x,$y,$w,$h){
 }
 $fnTitle=FnLabel '功能列反轉' 24 18 680 35
 $fnTitle.Font=New-Object Drawing.Font('Microsoft JhengHei UI',17,[Drawing.FontStyle]::Bold)
-$null=FnLabel '單按 F1–F12 執行指定功能；Fn + F 鍵還原原 F 鍵。逐組辨識，僅在兩種實體事件皆可辨識時套用。' 24 59 680 44
+$null=FnLabel '選用功能：依序點擊下方兩個辨識欄，按同一顆 F 鍵的兩種按法，再選動作、新增、勾選啟用並儲存。' 24 59 680 44
 $fnList=New-Object Windows.Forms.ListView
 $fnList.Location=New-Object Drawing.Point(24,111);$fnList.Size=New-Object Drawing.Size(682,156)
 $fnList.View='Details';$fnList.FullRowSelect=$true;$fnList.MultiSelect=$false;$fnList.HideSelection=$false
@@ -2013,7 +2036,7 @@ $fnEnabled=New-Object Windows.Forms.CheckBox
 $fnEnabled.Text='啟用功能列反轉（全域；包含其他鍵盤）';$fnEnabled.Location=New-Object Drawing.Point(24,390);$fnEnabled.Size=New-Object Drawing.Size(682,26);$fnForm.Controls.Add($fnEnabled)
 $fnOnly=New-Object Windows.Forms.CheckBox
 $fnOnly.Text='只在指定 USB／藍牙鍵盤連線時啟用（與快捷鍵共用）';$fnOnly.Location=New-Object Drawing.Point(24,419);$fnOnly.Size=New-Object Drawing.Size(682,26);$fnForm.Controls.Add($fnOnly)
-$fnStatus=FnLabel '辨識時暫停重映射，請確認兩欄為不同按鍵。若無訊號或只有多媒體指令，就無法反轉。' 24 450 682 48
+$fnStatus=FnLabel '例如單按 F1 → 音量降低，Fn + F1 → 原 F1。兩欄必須有不同可辨識訊號；若不支援，可保留停用。' 24 450 682 48
 $fnApply=FnButton '儲存並套用' 24 509 165 33
 Style-Button $fnApply $true
 $fnCancel=FnButton '取消／關閉' 541 509 165 33
@@ -2184,7 +2207,7 @@ $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
 
 # English preview for primary controls (legacy device error/driver strings remain Traditional Chinese).
 if($script:cfg.Language -eq 'en-US'){
-  $translations=@{'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇後用下方欄位測試。'='Reconnect, scan and test the selected keyboard below.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入時啟動（屏蔽仍需手動啟用）'='Launch at sign-in (blocking remains manual)';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復並離開'='Restore and exit'}
+  $translations=@{'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇後用下方欄位測試。'='Reconnect, scan and test the selected keyboard below.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入 Windows 時啟動'='Launch at sign-in';'啟動 LAYR 時自動屏蔽（先手動驗證）'='Auto-block on launch (verify manually first)';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復並離開'='Restore and exit'}
   foreach($ctl in $f.Controls){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
   foreach($ctl in $menu.Items){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
 }
@@ -2440,7 +2463,7 @@ function Convert-RestoreSettings($data,$current){
   $active=@($profiles | Where-Object {$_.Id -eq $data.ActiveProfile})[0]
   if($active.DeviceId){$active.ShotReceiver=$active.DeviceId}
   # Keep this PC's current hardware selection, login scheduling and safety state.
-  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;Startup=[bool]$current.Startup;Armed=$false;AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=$true}
+  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;ExternalKind=[string]$current.ExternalKind;Startup=[bool]$current.Startup;Armed=$false;AutoShield=$false;AutoShieldInternal='';AutoShieldExternal='';AutoShieldKind='';AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=$true}
   # Destination is machine-specific and must never be redirected by an imported backup.
   if($current.CaptureFolder -is [string]){$result.CaptureFolder=$current.CaptureFolder}
   if($data.Theme -in @('System','Light','Dark')){$result.Theme=[string]$data.Theme}
@@ -2949,7 +2972,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.3 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.4 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2996,7 +3019,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.3 Beta'
+    'LAYR 4.0.4 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3086,7 +3109,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.3'){
+    if($latest -gt [version]'4.0.4'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3280,10 +3303,25 @@ $shotTimer.Start()
 Update-Shot -Force
 
 
-function Pause-UI([switch]$All){
+function Sync-AutoShieldCheckbox{
+  $script:autoShieldSync=$true
+  try{$autoShield.Checked=(Test-ApprovedShieldPair $script:cfg)}finally{$script:autoShieldSync=$false}
+}
+function Disable-AutoShield{
+  $script:cfg.AutoShield=$false;$script:cfg.AutoShieldInternal='';$script:cfg.AutoShieldExternal='';$script:cfg.AutoShieldKind=''
+  Sync-AutoShieldCheckbox
+}
+function Clear-CompletedFilterSession($session){
+  if($session -and !$session.IsRunning -and !$session.ReleaseFailed){
+    try{if(Test-Path -LiteralPath $filterSessionFlag){Remove-Item -LiteralPath $filterSessionFlag -Force -ErrorAction Stop}}catch{Log "Filter session marker retained: $_"}
+  }
+}
+function Pause-UI([switch]$All,[switch]$ForExit){
   # In-memory stop requests precede disk writes and continue independently.
   $steps=@({if($script:filter){$script:filter.RequestStop()}})
   $script:armed=$false;$script:cfg.Armed=$false
+  $script:autoStartAttempted=$true
+  if(!$ForExit -and $script:cfg.PSObject.Properties['AutoShield']){Disable-AutoShield}
   if($All){
     $script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
     $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false
@@ -3291,7 +3329,11 @@ function Pause-UI([switch]$All){
     $steps+= {if($script:shotHelper){$script:shotHelper.Stop()}}
     $steps+= {Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII -ErrorAction Stop}
   }
-  $steps+= {if(Test-Path -LiteralPath $journal){Stop-Auto}else{Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII -ErrorAction Stop}}
+  # A normal exit with previously approved auto mode does not create a pause marker.
+  # Emergency, rescan and existing recovery still do; never remove a marker on exit.
+  if(!$ForExit -or !(Test-ApprovedShieldPair $script:cfg) -or $script:filterRecoveryFailed -or (Test-Path -LiteralPath $journal)){
+    $steps+= {if(Test-Path -LiteralPath $journal){Stop-Auto}else{Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII -ErrorAction Stop}}
+  }
   $steps+= {Save-Config}
   try{
     Invoke-RecoverySteps $steps
@@ -3361,6 +3403,7 @@ $timer.Add_Tick({
     }
     if($script:filter){if($hard){$script:filter.NotifyDeviceChange()}else{$script:filter.NotifyTopologyChange()}}
   }
+  if(!$script:filter -and !$script:autoStartAttempted -and !$script:scanTask -and !$script:exitWatch -and !$script:closing){Try-AutoShield}
   Show-FilterNotice
   if(!$script:filter){return}
   $message=$script:filter.Status
@@ -3370,7 +3413,8 @@ $timer.Add_Tick({
   if($script:filter.IsAwaitingProof){
     if(!$script:filterProofShown){
       $script:filterProofShown=$true
-      # The visible status and the separate tray notice explain proof is not protection success.
+      # Automatic startup must surface a pending physical proof, not hide it.
+      if($script:autoShieldSession){Show-Window}
       if($f.Visible){[void]$test.Focus()}
     }
   }else{$script:filterProofShown=$false}
@@ -3388,6 +3432,15 @@ $timer.Add_Tick({
     Show-FilterNotice
     $script:filterRecoveryFailed=$script:filter.ReleaseFailed
     $script:armed=$false;$script:cfg.Armed=$false
+    # Unexpected termination (including power pause) requires deliberate manual rearm.
+    # Keep the session marker if the pause marker cannot be written.
+    $canClear=$true
+    if(!$script:exitWatch -and (Test-ApprovedShieldPair $script:cfg)){
+      try{Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII -ErrorAction Stop}
+      catch{$canClear=$false;Log "Unable to persist safety pause: $_"}
+      State ($message+'；自動屏蔽暫停，請手動重新啟用。')
+    }
+    if($canClear){Clear-CompletedFilterSession $script:filter}
     $script:filter=$null
     try{Save-Config}catch{}
     if($script:exitWatch){
@@ -3416,33 +3469,66 @@ $bScan.Add_Click({
 })
 
 
-$bArm.Add_Click({
-  try{
-    if($script:exitWatch){throw '正在等待安全退出，請稍候。'}
-    if($script:filterRecoveryFailed){throw '本次工作階段曾發生解除失敗，請先重新開機。'}
-    if(!$script:probeReady){throw '裝置掃描元件無法使用，請重新安裝。'}
-    if($script:filter -and $script:filter.IsRunning){State '已在執行或解除屏蔽中。';return}
-    if(!$in.SelectedItem -or !$ex.SelectedItem){throw '請先選擇兩個鍵盤。'}
-    if([string]::IsNullOrWhiteSpace($test.Text)){throw '請使用外接鍵盤在測試欄輸入幾個字。'}
-    $a=$in.SelectedItem.Id;$b=$ex.SelectedItem.Id;$kind=$ex.SelectedItem.Kind
-    # The background service independently verifies both device IDs and their current status.
-    # Do not synchronously enumerate the PnP tree on the UI thread.
-    if($a -eq $b -or !(Safe-Id $a) -or !(Safe-Id $b) -or !(Test-HpInternal $a) -or $kind -notin @('USB','Bluetooth') -or ($kind -eq 'USB' -and $b -notmatch 'VID_[0-9A-F]{4}&PID_[0-9A-F]{4}')){throw '裝置安全檢查未通過。'}
-    if(Test-Path -LiteralPath $journal){throw '舊版仍有未完成的復原，請先按緊急恢復。'}
-    $lib=Join-Path $dir 'interception.dll'
-    if(!(Test-Path -LiteralPath $lib)){throw '尚未安裝驅動，請先執行安裝包中的 DriverSetup.cmd 並重新開機。'}
-    $answer=[Windows.Forms.MessageBox]::Show("測試版只屏蔽 HPQ8001 內建鍵盤輸入，不停用裝置。所選模式：$kind。請確定外接鍵盤、滑鼠或觸控板可用。藍牙只有即時連線確認且驅動辨識相符時才啟用。Interception 舊版驅動可能使裝置失效至重開機或影響遊戲反作弊。是否開始測試？",'安全確認','YesNo','Warning')
+function Start-ShieldSession([string]$a,[string]$b,[string]$kind,[switch]$Automatic){
+  if($script:exitWatch){throw '正在等待安全退出，請稍候。'}
+  if($script:filterRecoveryFailed){throw '本次工作階段曾發生解除失敗，請先重新開機。'}
+  if(!$script:probeReady){throw '裝置掃描元件無法使用，請重新安裝。'}
+  if($script:filter){throw '已在執行或解除屏蔽中。'}
+  if($a -eq $b -or !(Safe-Id $a) -or !(Safe-Id $b) -or !(Test-HpInternal $a) -or $kind -notin @('USB','Bluetooth') -or ($kind -eq 'USB' -and $b -notmatch 'VID_[0-9A-F]{4}&PID_[0-9A-F]{4}')){throw '裝置安全檢查未通過。'}
+  if(Test-Path -LiteralPath $journal){throw '舊版仍有未完成的復原，請先按緊急恢復。'}
+  $lib=Join-Path $dir 'interception.dll'
+  if(!(Test-Path -LiteralPath $lib)){throw '尚未安裝驅動，請先執行安裝包中的 DriverSetup.cmd 並重新開機。'}
+  if($Automatic){
+    if((Auto-ShieldDecision $script:cfg (Test-Path -LiteralPath $pause) (Test-Path -LiteralPath $journal) (Test-Path -LiteralPath $filterSessionFlag) $true) -ne 'Ready'){throw '自動屏蔽安全檢查未通過。'}
+  }else{
+    $script:autoStartAttempted=$true
+    $extra=if(Test-Path -LiteralPath $filterSessionFlag){"上次屏蔽工作階段未確認正常結束。請先重新開機並確認兩把鍵盤、滑鼠可用，再繼續。"+[Environment]::NewLine}else{''}
+    $answer=[Windows.Forms.MessageBox]::Show(($extra+"測試版只屏蔽 HPQ8001 內建鍵盤輸入，不停用裝置。所選模式：$kind。請確定外接鍵盤、滑鼠或觸控板可用。藍牙只有即時連線確認且驅動辨識相符時才啟用。Interception 舊版驅動可能使裝置失效至重開機或影響遊戲反作弊。是否開始測試？"),'安全確認','YesNo','Warning')
     if($answer -ne 'Yes'){return}
-    $session=New-Object KeySwitch23.HpInputFilter($lib,$a,$b,$kind,$pause)
-    $script:cfg.Internal=$a;$script:cfg.External=$b;$script:cfg.Armed=$false
+    $script:cfg.Internal=$a;$script:cfg.External=$b;$script:cfg.ExternalKind=$kind;$script:cfg.Armed=$false
+    if(!(Test-ApprovedShieldPair $script:cfg)){Disable-AutoShield}
     Save-Config
     Remove-Item -LiteralPath $pause -Force -ErrorAction SilentlyContinue
     if(Test-Path -LiteralPath $pause){throw '無法解除暫停旗標。'}
-    $script:filter=$session;$script:filterLast='';$script:filterProofShown=$false
-    $session.Start();$script:armed=$true
-    $test.Clear()
-    State '正在檢查過濾驅動及指定鍵盤…'
+  }
+  $session=New-Object KeySwitch23.HpInputFilter($lib,$a,$b,$kind,$pause)
+  # Written before Start; left behind on crash or uncertain release.
+  Set-Content -LiteralPath $filterSessionFlag -Value $PID -Encoding ASCII -ErrorAction Stop
+  $script:filter=$session;$script:filterLast='';$script:filterProofShown=$false
+  $script:autoShieldSession=[bool]$Automatic;$script:autoStartAttempted=$true
+  $session.Start();$script:armed=$true
+  $test.Clear()
+  State '正在檢查過濾驅動及指定鍵盤…'
+}
+function Try-AutoShield{
+  # One attempt per run. The existing driver worker watches disconnection/reconnection.
+  $script:autoStartAttempted=$true
+  $ready=$script:probeReady -and !$script:filterRecoveryFailed -and (Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))
+  $decision=Auto-ShieldDecision $script:cfg (Test-Path -LiteralPath $pause) (Test-Path -LiteralPath $journal) (Test-Path -LiteralPath $filterSessionFlag) $ready
+  if($decision -eq 'Off'){return}
+  if($decision -ne 'Ready'){State '自動屏蔽未啟用：請手動確認安全狀態與裝置後重新啟用。';Show-Window;return}
+  try{Start-ShieldSession ([string]$script:cfg.Internal) ([string]$script:cfg.External) ([string]$script:cfg.ExternalKind) -Automatic}
+  catch{State "自動屏蔽未啟用：$($_.Exception.Message)";Show-Window;Queue-KeyboardNotice ([pscustomobject]@{Title='自動屏蔽未啟用';Detail=$_.Exception.Message;IsFailure=$true})}
+}
+$bArm.Add_Click({
+  try{
+    if(!$in.SelectedItem -or !$ex.SelectedItem){throw '請先選擇兩個鍵盤。'}
+    if([string]::IsNullOrWhiteSpace($test.Text)){throw '請使用外接鍵盤在測試欄輸入幾個字。'}
+    Start-ShieldSession $in.SelectedItem.Id $ex.SelectedItem.Id $ex.SelectedItem.Kind
   }catch{State "無法啟用：$($_.Exception.Message)";Queue-KeyboardNotice ([pscustomobject]@{Title='無法啟用屏蔽';Detail=$_.Exception.Message;IsFailure=$true})}
+})
+$autoShield.Add_CheckedChanged({
+  if($script:autoShieldSync){return}
+  try{
+    if(!$autoShield.Checked){Disable-AutoShield;Save-Config;State '下次啟動不會自動屏蔽；目前工作階段不受影響。';return}
+    if(!$script:filter -or !$script:filter.IsRunning -or !$script:filter.IsBlocked -or $script:filter.ReleaseFailed -or (Test-Path -LiteralPath $pause)){throw '請先手動啟用屏蔽，完成驗證並確認外接鍵盤仍可使用。'}
+    $answer=[Windows.Forms.MessageBox]::Show('僅記住目前驗證過的內外接鍵盤組合。USB 接收器存在不代表無線鍵盤已開機；請保留滑鼠／觸控板可用。若驅動仍回報 0x0000，需依提示按筆電內建鍵盤完成驗證。睡眠、異常停止及緊急暫停後須手動重新啟用。是否允許下次開啟 LAYR 自動檢查並屏蔽？','自動屏蔽安全確認','YesNo','Warning')
+    if($answer -ne 'Yes'){Disable-AutoShield;Save-Config;return}
+    if(!$script:filter -or !$script:filter.IsRunning -or !$script:filter.IsBlocked -or $script:filter.ReleaseFailed -or (Test-Path -LiteralPath $pause)){throw '目前屏蔽已變更，請重新確認。'}
+    $script:cfg.AutoShieldInternal=$script:cfg.Internal;$script:cfg.AutoShieldExternal=$script:cfg.External;$script:cfg.AutoShieldKind=$script:cfg.ExternalKind;$script:cfg.AutoShield=$true
+    if(!(Test-ApprovedShieldPair $script:cfg)){throw '裝置組合未通過安全檢查。'}
+    Save-Config;State '已允許下次啟動自動屏蔽；仍會重新驗證指定鍵盤。'
+  }catch{Disable-AutoShield;try{Save-Config}catch{};State "未啟用自動屏蔽：$($_.Exception.Message)";Notice $_.Exception.Message 'Warning'}
 })
 
 $startup.Add_CheckedChanged({
@@ -3494,7 +3580,7 @@ $mRestore.Add_Click({
     Set-Content -LiteralPath $pause -Value STOP -Encoding ASCII
     # Atomic settings write. Only after successful disk commit replace the in-memory config.
     Save-Json $config $next
-    $script:cfg=$next;$script:shotWanted=-1;$script:armed=$false
+    $script:cfg=$next;$script:shotWanted=-1;$script:armed=$false;$script:autoStartAttempted=$true;Sync-AutoShieldCheckbox
     Invalidate-ProfileRoute;Invalidate-ShotProof
     if($script:shotHelper){[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices;[KeySwitch21.HotkeyWindow]::CustomCaptureFolder=if($script:cfg.CaptureFolder -is [string]){$script:cfg.CaptureFolder}else{'<invalid>'}}
     $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
@@ -3523,7 +3609,7 @@ $bGuide.Add_Click({Open-GettingStarted});$mGuide.Add_Click({Show-Window;Open-Get
 $tip.Add_DoubleClick({Show-Window})
 $mExit.Add_Click({
   if($script:exitWatch){return}
-  Pause-UI
+  Pause-UI -ForExit
   if(Test-Path -LiteralPath $journal){return}
   if($script:filter -and $script:filter.IsRunning){
     $script:exitWatch=[Diagnostics.Stopwatch]::StartNew()
@@ -3539,7 +3625,7 @@ $f.Add_FormClosing({
   param($sender,$e)
   if(!$script:closing -and $e.CloseReason -eq 'UserClosing'){$e.Cancel=$true;$f.Hide();return}
   $timer.Stop()
-  if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000)}
+  if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000);if($script:closing -or $e.CloseReason -eq 'WindowsShutDown'){Clear-CompletedFilterSession $script:filter}}
   try{With-Lock {Restore-Inner}}catch{Log "Close recovery error: $_"}
 })
 try{
@@ -3549,11 +3635,11 @@ try{
 $timer.Start()
 try{
   # A tray-only context starts hidden if login auto-start was requested.
-  $f.Add_Shown({if($AtLogon -and ($script:armed -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}elseif(!$AtLogon -and !$script:cfg.OnboardingSeen){try{Open-GettingStarted}catch{State "無法開啟首次使用引導：$_"}}})
+  $f.Add_Shown({if($AtLogon -and ($script:armed -or (Test-ApprovedShieldPair $script:cfg) -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}elseif(!$AtLogon -and !$script:cfg.OnboardingSeen){try{Open-GettingStarted}catch{State "無法開啟首次使用引導：$_"}}})
   if($script:cfg.AutoUpdate){Start-ReleaseCheck}
   [Windows.Forms.Application]::Run($f)
 }finally{
-  if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000)}
+  if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000);if($script:closing){Clear-CompletedFilterSession $script:filter}}
   $timer.Stop();$scanTimer.Stop();$scanTimer.Dispose();$tip.Visible=$false;$tip.Dispose()
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
