@@ -1,0 +1,11 @@
+# Preserve exact bytes of every downloadable ZIP member across Linux/Windows.
+# In particular, core.autocrlf must not change README/guide contents during CI checkout.
+src/** -text
+README.md -text
+CHANGELOG.md -text
+SUPPORT.md -text
+RELEASE-READINESS.md -text
+tests/HP-acceptance.md -text
+docs/assets/** -text
+downloads/SHA256SUMS.txt -text
+downloads/*.zip -text

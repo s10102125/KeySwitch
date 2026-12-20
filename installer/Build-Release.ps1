@@ -41,6 +41,7 @@ try{
   }finally{$sha.Dispose()}
   $zip=Join-Path $root ("downloads\LAYR-v"+$version+"-Beta.zip")
   # Verify the fallback ZIP matches the exact versioned source tree and docs.
+  # Repository .gitattributes preserves the included source bytes across checkout platforms.
   # Fail publication for missing/extra/duplicate entries, paths outside the package, or stale bytes.
   Add-Type -AssemblyName System.IO.Compression
   Add-Type -AssemblyName System.IO.Compression.FileSystem
