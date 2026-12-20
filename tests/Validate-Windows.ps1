@@ -389,6 +389,53 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       try{if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}}finally{$toast.Dispose()}
       Write-Host 'Screenshot preset and non-activating toast controls verified.'
       if($tabs.TabPages.Count -ne 5 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
+      # Search is literal; filtered list mutations target original identities, not row numbers.
+      if(!(Test-RuleSearch 'Win + Insert Save PNG' 'win ins save') -or (Test-RuleSearch 'Win + Insert' '*')){throw 'Literal shortcut search failed'}
+      $initialRules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
+      Save-VisualRules @((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'),(Rule 114 0 'Clipboard')) $false
+      $vSearch.Text='win ins'
+      if($vList.Items.Count -ne 1 -or $vCount.Text -ne '1 / 3'){throw 'Ordinary filter count incorrect'}
+      $vList.SelectedIndex=0
+      if((Get-SelectedVisualRule).Modifiers -ne 8){throw 'Filtered ordinary selection mapped to wrong chord'}
+      Copy-VisualDraft
+      if($vCapture.CapturedKey -ne 0 -or $vActions.SelectedItem -ne 'Save PNG' -or $script:cfg.ShortcutRules.Count -ne 3){throw 'Ordinary duplication saved an unwanted change'}
+      $vList.SelectedIndex=0;Remove-VisualRule
+      if($script:cfg.ShortcutRules.Count -ne 2 -or @($script:cfg.ShortcutRules | Where-Object {$_.Modifiers -eq 8}).Count -ne 0 -or !$vUndo.Enabled){throw 'Filtered ordinary removal targeted wrong rule or undo unavailable'}
+      try{
+        Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII
+        Undo-VisualRules
+        if($script:cfg.ShortcutRules.Count -ne 3 -or $script:cfg.ShortcutsEnabled -or !(Test-Path -LiteralPath $fnPause) -or $vUndo.Enabled){throw 'Ordinary undo altered pause or failed to restore'}
+      }finally{Remove-Item -LiteralPath $fnPause -ErrorAction SilentlyContinue}
+      $vList.SelectedIndex=0;Remove-VisualRule
+      $previousProfile=$script:cfg.ActiveProfile
+      try{$script:cfg.ActiveProfile='other-profile';if(Test-VisualUndo){throw 'Cross-profile undo accepted'}}finally{$script:cfg.ActiveProfile=$previousProfile}
+      # A newly introduced rule collision must reject reinstating the deleted rule.
+      $script:cfg.AdvancedRules=@((AdvancedRuleTest 45 8 'Press' 'Save' '' ''))
+      $rejected=$false;try{Undo-VisualRules}catch{$rejected=$true}
+      if(!$rejected -or $script:cfg.ShortcutRules.Count -ne 2){throw 'Undo accepted a newly conflicting rule'}
+      $script:cfg.AdvancedRules=@()
+      Save-VisualRules $initialRules $true $false
+      $vSearch.Clear()
+      $script:editAdv=@((AdvancedRuleTest 114 0 'Double' 'Save' '' 'notepad.exe'),(AdvancedRuleTest 115 0 'Press' 'Text' 'private example' 'calc.exe'))
+      Render-Advanced;$aSearch.Text='private example'
+      if($aList.Items.Count -ne 0){throw 'Advanced search exposes private payload'}
+      $aSearch.Text='CALC press'
+      if($aList.Items.Count -ne 1 -or $aCount.Text -ne '1 / 2'){throw 'Advanced filter count incorrect'}
+      $aList.SelectedIndex=0
+      if((Get-SelectedAdvancedIndex) -ne 1){throw 'Filtered advanced selection mapped to wrong rule'}
+      Copy-AdvancedDraft
+      if($aCapture.CapturedKey -ne 0 -or $aPayload.Text -ne 'private example' -or $script:editAdv.Count -ne 2 -or $script:cfg.AdvancedRules.Count -ne 0){throw 'Advanced copy mutated rules'}
+      $aList.SelectedIndex=0;$aCapture.SetCapture(116,0);Edit-Advanced $true
+      if($script:editAdv[0].Key -ne 114 -or $script:editAdv[1].Key -ne 116 -or !$aUndo.Enabled){throw 'Filtered advanced edit modified wrong rule'}
+      Undo-AdvancedDraft
+      if($script:editAdv[1].Key -ne 115 -or $aUndo.Enabled){throw 'Advanced undo failed to restore prior draft'}
+      $aList.SelectedIndex=0;Remove-AdvancedDraft
+      if($script:editAdv.Count -ne 1 -or $script:editAdv[0].Key -ne 114){throw 'Filtered advanced removal targeted wrong rule'}
+      Undo-AdvancedDraft
+      if($script:editAdv.Count -ne 2 -or $script:cfg.AdvancedRules.Count -ne 0 -or $script:cfg.AdvancedEnabled){throw 'Advanced draft undo persisted or enabled rules'}
+      Refresh-Studio
+      if($vSearch.Text -or $aSearch.Text -or $vUndo.Enabled -or $aUndo.Enabled){throw 'Rule editor retained stale search/undo on reload'}
+      Write-Host 'Filtered rule selection, deletion, editing, copy drafts and isolated one-step undo passed (mocked settings, no hotkeys/actions).'
       $defaultId=$script:cfg.ActiveProfile
       $profileTest=New-Profile 'Work' $true;$script:cfg.Profiles=@($script:cfg.Profiles)+@($profileTest)
       Switch-Profile $profileTest.Id

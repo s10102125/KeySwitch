@@ -333,7 +333,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.5 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.6 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -387,7 +387,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.5 Beta' 627 26 125 26
+$ver=Label '3.8.6 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -2137,18 +2137,56 @@ $vCapture=Studio-Capture $visualTab 18 343 336
 $vActions=Studio-Combo $visualTab 366 343 270 @($script:shortcutActions.Keys)
 $vSave=Studio-Button $visualTab (L '套用規則' 'Apply') 646 342 180 34
 Style-Button $vSave $true
-$vList=Studio-List $visualTab 18 387 808 118
-$vRemove=Studio-Button $visualTab (L '移除選取規則' 'Remove selected') 18 512 170 32
-$vEnabled=Studio-Check $visualTab (L '啟用一般快捷鍵' 'Enable ordinary shortcuts') 206 512 260
-$vFn=Studio-Button $visualTab (L 'Fn 反轉設定' 'Fn calibration') 646 512 180 32
-$vPair=Studio-Button $visualTab (L 'Ins 截圖組合' 'Ins capture pair') 474 512 164 32
+$null=Studio-Label $visualTab (L '搜尋規則' 'Find rules') 18 388 98 25
+$vSearch=Studio-Text $visualTab 120 383 540 30
+$vCount=Studio-Label $visualTab '' 674 388 152 25
+$vList=Studio-List $visualTab 18 420 808 82
+$vRemove=Studio-Button $visualTab (L '移除選取' 'Remove selected') 18 512 148 32
+$vDuplicate=Studio-Button $visualTab (L '複製動作' 'Copy action') 174 512 146 32
+$vUndo=Studio-Button $visualTab (L '復原修改' 'Undo change') 328 512 146 32
+$vEnabled=Studio-Check $visualTab (L '啟用一般快捷鍵' 'Enable ordinary shortcuts') 350 310 300
+$vPair=Studio-Button $visualTab (L 'Ins 截圖組合' 'Ins capture pair') 482 512 164 32
+$vFn=Studio-Button $visualTab (L 'Fn 反轉設定' 'Fn calibration') 654 512 172 32
+Name-Control $vSearch '搜尋一般快捷鍵' 'Search ordinary shortcuts'
+$script:visualUndo=$null;$script:visibleVisualRules=@()
+function Test-RuleSearch([string]$summary,[string]$query){
+  # Literal words, case insensitive; never interpret user input as a wildcard/regex.
+  foreach($word in ($query.Trim() -split '\s+')){
+    if($word -and $summary.IndexOf($word,[StringComparison]::OrdinalIgnoreCase) -lt 0){return $false}
+  }
+  return $true
+}
+function Normal-RuleSignature($source){
+  return (ConvertTo-Json -InputObject @(Get-ShortcutRules $source) -Depth 4 -Compress)
+}
+function Test-VisualUndo{
+  return ($null -ne $script:visualUndo -and $script:visualUndo.Profile -eq $script:cfg.ActiveProfile -and $script:visualUndo.Expected -ceq (Normal-RuleSignature $script:cfg.ShortcutRules))
+}
+function Refresh-VisualList{
+  $vList.Items.Clear();$script:visibleVisualRules=@()
+  $rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
+  foreach($r in $rules){
+    $label=[KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers)+' → '+(Action-Name $r.Action)
+    if(Test-RuleSearch ($label+' '+$r.Action) $vSearch.Text){[void]$vList.Items.Add($label);$script:visibleVisualRules+= $r}
+  }
+  $vCount.Text=('{0} / {1}' -f $vList.Items.Count,$rules.Count)
+  $vRemove.Enabled=$false;$vDuplicate.Enabled=$false;$vUndo.Enabled=Test-VisualUndo
+}
+function Get-SelectedVisualRule{
+  $i=$vList.SelectedIndex
+  if($i -lt 0 -or $i -ge $script:visibleVisualRules.Count){return}
+  $selected=$script:visibleVisualRules[$i]
+  # Confirm the row still represents the exact current rule.
+  $current=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {$_.Key -eq $selected.Key -and $_.Modifiers -eq $selected.Modifiers -and $_.Action -ceq $selected.Action})
+  if($current.Count -eq 1){return $current[0]}
+}
+$vSearch.Add_TextChanged({Refresh-VisualList})
 Name-Control $vCapture '快捷鍵辨識，Tab 離開' 'Shortcut capture; Tab to leave'
 Name-Control $vActions '要執行的動作' 'Action to perform'
 Name-Control $vList '一般快捷鍵列表' 'Ordinary shortcut list' 
 function Refresh-Visual{
-  $vList.Items.Clear()
+  Refresh-VisualList
   $rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
-  foreach($rule in $rules){[void]$vList.Items.Add(([KeySwitch21.HotkeyWindow]::Describe($rule.Key,$rule.Modifiers)+' → '+(Action-Name $rule.Action)))}
   foreach($key in @($script:keyButtons.Keys)){
     $button=$script:keyButtons[$key];$configured=@($rules | Where-Object {$_.Key -eq $key}).Count -gt 0
     Style-Button $button $configured
@@ -2169,6 +2207,35 @@ function Validate-ProfileRules($normal,$fnrows,$advanced){
   $issue=[KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
   $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnrows),[KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
   $issue=[KeySwitch21.HotkeyWindow]::ValidateAdvanced([KeySwitch21.AdvancedRule[]]@($advanced),[KeySwitch21.ShortcutRule[]]@($normal),[KeySwitch21.FunctionRowRule[]]@($fnrows));if($issue){throw $issue}
+}
+# One-step undo for saved ordinary rules, in memory only. It cannot turn on any engine.
+function Save-VisualRules($next,[bool]$enabled,[bool]$remember=$true){
+  $next=@(Get-ShortcutRules $next)
+  Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+  $before=@(Get-ShortcutRules $script:cfg.ShortcutRules);$oldEnabled=[bool]$script:cfg.ShortcutsEnabled
+  $beforeSig=Normal-RuleSignature $before;$afterSig=Normal-RuleSignature $next
+  try{$script:cfg.ShortcutRules=$next;$script:cfg.ShortcutsEnabled=$enabled;Save-Config}
+  catch{$script:cfg.ShortcutRules=$before;$script:cfg.ShortcutsEnabled=$oldEnabled;Store-ActiveProfile;throw}
+  if($remember -and $beforeSig -cne $afterSig){$script:visualUndo=[pscustomobject]@{Profile=$script:cfg.ActiveProfile;Before=$before;Expected=$afterSig}}
+  elseif(!$remember){$script:visualUndo=$null}
+  Refresh-Visual
+}
+function Undo-VisualRules{
+  if(!(Test-VisualUndo)){throw (L '沒有可復原的修改，或設定檔已變更。' 'No available undo, or profile changed.')}
+  Save-VisualRules $script:visualUndo.Before ([bool]$script:cfg.ShortcutsEnabled) $false
+  $studioStatus.Text=(L '已復原規則；原啟用／暫停狀態不變。' 'Rules restored; enable and pause states unchanged.')
+}
+function Remove-VisualRule{
+  $r=Get-SelectedVisualRule;if(!$r){return}
+  $next=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {!($_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers)})
+  Save-VisualRules $next ([bool]$script:cfg.ShortcutsEnabled)
+  $studioStatus.Text=(L '已移除規則，可復原。' 'Rule removed. Undo is available.')
+}
+function Copy-VisualDraft{
+  $r=Get-SelectedVisualRule;if(!$r){return}
+  $vList.ClearSelected();$vCapture.SetCapture(0,0);$vActions.SelectedItem=Action-Name $r.Action
+  foreach($c in @($vCtrl,$vAlt,$vShift,$vWin)){$c.Checked=$false}
+  [void]$vCapture.Focus();$studioStatus.Text=(L '動作已帶入，請指定新按鍵後套用。' 'Action copied. Choose a new shortcut and apply.')
 }
 # Restore only known fields. A backup is data, never executable code or authority to arm filters.
 function Read-RestoreRules($record){
@@ -2257,9 +2324,9 @@ function Apply-CapturePair([string]$mode){
     if($conflicts.Count -gt 0 -and [Windows.Forms.MessageBox]::Show('要替換既有 Ins 或 Win + Ins 規則嗎？其餘規則會保留。','LAYR','YesNo','Question') -ne 'Yes'){return}
     $next=@(New-CapturePair $normal $mode)
     Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+    Save-VisualRules $next $true
     if(Test-Path -LiteralPath $fnPause){Remove-Item -LiteralPath $fnPause -Force}
-    $script:cfg.ShortcutRules=$next;$script:cfg.ShortcutsEnabled=$true
-    Save-Config;Refresh-Visual;$studioStatus.Text=if($mode -eq 'Snip'){L 'Ins 開啟剪取工具／Win + Ins 儲存全螢幕；完成後生效。' 'Ins opens Snipping Tool; Win + Ins saves full screen.'}else{L '已設定 Ins 複製／Win + Ins 儲存；完成後生效。' 'Ins copies; Win + Ins saves. Close Studio to apply.'}
+    $studioStatus.Text=if($mode -eq 'Snip'){L 'Ins 開啟剪取工具／Win + Ins 儲存全螢幕；完成後生效。' 'Ins opens Snipping Tool; Win + Ins saves full screen.'}else{L '已設定 Ins 複製／Win + Ins 儲存；完成後生效。' 'Ins copies; Win + Ins saves. Close Studio to apply.'}
   }catch{$studioStatus.Text=$_.Exception.Message}
 }
 $pairMenu=New-Object Windows.Forms.ContextMenuStrip
@@ -2276,19 +2343,19 @@ $vSave.Add_Click({
     if($old.Count -gt 0 -and $old[0].Action -ne $r.Action -and [Windows.Forms.MessageBox]::Show((L '此組合已配對其他功能，確定替換？' 'This combination already has an action. Replace it?'),'LAYR','YesNo','Question') -ne 'Yes'){return}
     $next=@(Get-ShortcutRules $script:cfg.ShortcutRules | Where-Object {!($_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers)});$next+=$r
     Validate-ProfileRules $next @(Get-FunctionRows $script:cfg.FunctionRows) @(Get-AdvancedRules $script:cfg.AdvancedRules)
+    Save-VisualRules $next $vEnabled.Checked
     if($vEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
-    $script:cfg.ShortcutRules=@($next);$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config;Refresh-Visual;$studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
+    $studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
 $vList.Add_SelectedIndexChanged({
-  if($vList.SelectedIndex -lt 0){return}
-  $r=@(Get-ShortcutRules $script:cfg.ShortcutRules)[$vList.SelectedIndex];$vCapture.SetCapture($r.Key,$r.Modifiers);$vActions.SelectedItem=Action-Name $r.Action
+  $r=Get-SelectedVisualRule;$vRemove.Enabled=[bool]$r;$vDuplicate.Enabled=[bool]$r
+  if(!$r){return}
+  $vCapture.SetCapture($r.Key,$r.Modifiers);$vActions.SelectedItem=Action-Name $r.Action
 })
-$vRemove.Add_Click({
-  $idx=$vList.SelectedIndex;if($idx -lt 0){return}
-  $list=@(Get-ShortcutRules $script:cfg.ShortcutRules);$script:cfg.ShortcutRules=@(for($i=0;$i -lt $list.Count;$i++){if($i -ne $idx){$list[$i]}})
-  Save-Config;Refresh-Visual
-})
+$vRemove.Add_Click({try{Remove-VisualRule}catch{$studioStatus.Text=$_.Exception.Message}})
+$vDuplicate.Add_Click({Copy-VisualDraft})
+$vUndo.Add_Click({try{Undo-VisualRules}catch{$studioStatus.Text=$_.Exception.Message}})
 $vEnabled.Add_Click({
   try{if($vEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force};$script:cfg.ShortcutsEnabled=$vEnabled.Checked;Save-Config}catch{$studioStatus.Text=$_.Exception.Message}
 })
@@ -2459,7 +2526,11 @@ $pImport.Add_Click({
 })
 # Advanced hotkeys editor
 $null=Studio-Label $advancedTab (L '雙擊、長按及依應用程式啟用的快捷鍵' 'Double press, long press and application-scoped shortcuts') 18 12 808 32
-$aList=Studio-List $advancedTab 18 50 808 132
+$null=Studio-Label $advancedTab (L '搜尋規則' 'Find rules') 18 54 98 25
+$aSearch=Studio-Text $advancedTab 120 50 540 30
+$aCount=Studio-Label $advancedTab '' 674 54 152 25
+$aList=Studio-List $advancedTab 18 86 808 96
+Name-Control $aSearch '搜尋進階快捷鍵' 'Search advanced shortcuts'
 $null=Studio-Label $advancedTab (L '按鍵／組合鍵' 'Key / chord') 18 193 250 22
 $null=Studio-Label $advancedTab (L '觸發方式' 'Trigger') 292 193 165 22
 $null=Studio-Label $advancedTab (L '動作' 'Action') 478 193 348 22
@@ -2479,8 +2550,10 @@ $aBrowse=Studio-Button $advancedTab (L '選擇 EXE' 'Browse EXE') 680 351 146 33
 $aMacro=Studio-Button $advancedTab (L '巨集範例' 'Macro sample') 680 388 146 29
 $null=Studio-Label $advancedTab (L 'Double：420ms 內按兩次；Hold：650ms。未達條件時快捷鍵仍被保留，不傳出原按鍵。' 'Double: 420ms; Hold: 650ms. A reserved advanced shortcut does not pass through if the gesture fails.') 18 425 808 42
 $aAdd=Studio-Button $advancedTab (L '新增規則' 'Add rule') 18 472 150 32
-$aEdit=Studio-Button $advancedTab (L '更新選取' 'Update selected') 180 472 165 32
-$aDel=Studio-Button $advancedTab (L '移除選取' 'Remove selected') 357 472 165 32
+$aEdit=Studio-Button $advancedTab (L '更新選取' 'Update selected') 176 472 150 32
+$aDel=Studio-Button $advancedTab (L '移除選取' 'Remove selected') 334 472 150 32
+$aDuplicate=Studio-Button $advancedTab (L '複製草稿' 'Copy draft') 492 472 158 32
+$aUndo=Studio-Button $advancedTab (L '復原草稿' 'Undo draft') 658 472 168 32
 $aEnabled=Studio-Check $advancedTab (L '啟用進階快捷鍵' 'Enable advanced shortcuts') 18 515 300
 $aApply=Studio-Button $advancedTab (L '儲存並套用' 'Save and apply') 646 510 180 34
 Name-Control $aList '進階快捷鍵列表' 'Advanced shortcut list'
@@ -2490,17 +2563,46 @@ Name-Control $aAction '進階動作' 'Advanced action'
 Name-Control $aScope '限定前景應用程式' 'Foreground application scope'
 Name-Control $aPayload '進階動作參數' 'Action parameters' 
 Style-Button $aApply $true
-$script:editAdv=@()
+$script:editAdv=@();$script:visibleAdvancedIndexes=@();$script:advancedUndo=$null
 function Advanced-Name($id){foreach($name in $script:advActions.Keys){if($script:advActions[$name] -eq $id){return $name}};return $id}
 function Render-Advanced{
-  $aList.Items.Clear()
-  foreach($r in $script:editAdv){
+  $aList.Items.Clear();$script:visibleAdvancedIndexes=@()
+  for($i=0;$i -lt $script:editAdv.Count;$i++){
+    $r=$script:editAdv[$i]
     $scope=if($r.Scope){$r.Scope}else{'Global'}
-    [void]$aList.Items.Add(('{0} · {1} → {2}  [{3}]' -f [KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers),$r.Gesture,(Advanced-Name $r.Action),$scope))
+    $label=('{0} · {1} → {2}  [{3}]' -f [KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers),$r.Gesture,(Advanced-Name $r.Action),$scope)
+    # Do not include private payloads (quick text, paths or macros) in the search.
+    if(Test-RuleSearch ($label+' '+$r.Action) $aSearch.Text){[void]$aList.Items.Add($label);$script:visibleAdvancedIndexes+=$i}
   }
+  $aCount.Text=('{0} / {1}' -f $aList.Items.Count,$script:editAdv.Count)
+  $aEdit.Enabled=$false;$aDel.Enabled=$false;$aDuplicate.Enabled=$false;$aUndo.Enabled=($null -ne $script:advancedUndo)
 }
+function Get-SelectedAdvancedIndex{
+  $idx=$aList.SelectedIndex
+  if($idx -lt 0 -or $idx -ge $script:visibleAdvancedIndexes.Count){return -1}
+  return [int]$script:visibleAdvancedIndexes[$idx]
+}
+function Set-AdvancedDraft($next){
+  $script:advancedUndo=[pscustomobject]@{Profile=$script:cfg.ActiveProfile;Before=@(Get-AdvancedRules $script:editAdv)}
+  $script:editAdv=@(Get-AdvancedRules $next);Render-Advanced
+}
+function Undo-AdvancedDraft{
+  if($null -eq $script:advancedUndo -or $script:advancedUndo.Profile -ne $script:cfg.ActiveProfile){return}
+  $script:editAdv=@(Get-AdvancedRules $script:advancedUndo.Before);$script:advancedUndo=$null;Render-Advanced
+  $studioStatus.Text=(L '草稿已復原；尚未儲存。' 'Draft restored; not saved.')
+}
+function Copy-AdvancedDraft{
+  $idx=Get-SelectedAdvancedIndex;if($idx -lt 0){return}
+  $r=$script:editAdv[$idx];$aList.ClearSelected();$aCapture.SetCapture(0,0);$aGesture.SelectedItem=$r.Gesture;$aAction.SelectedItem=Advanced-Name $r.Action;$aScope.Text=$r.Scope;$aPayload.Text=$r.Payload
+  [void]$aCapture.Focus();$studioStatus.Text=(L '草稿已帶入；指定新按鍵、按新增規則，再儲存套用。' 'Draft copied. Choose a new key, add, then save.')
+}
+function Remove-AdvancedDraft{
+  $idx=Get-SelectedAdvancedIndex;if($idx -lt 0){return}
+  Set-AdvancedDraft @(for($i=0;$i -lt $script:editAdv.Count;$i++){if($i -ne $idx){$script:editAdv[$i]}})
+}
+$aSearch.Add_TextChanged({Render-Advanced})
 function Load-Advanced{
-  $script:editAdv=@(Get-AdvancedRules $script:cfg.AdvancedRules);Render-Advanced;$aEnabled.Checked=[bool]$script:cfg.AdvancedEnabled
+  $script:advancedUndo=$null;$script:editAdv=@(Get-AdvancedRules $script:cfg.AdvancedRules);Render-Advanced;$aEnabled.Checked=[bool]$script:cfg.AdvancedEnabled
   $aCapture.SetCapture(0,0);$aScope.Clear();$aPayload.Clear()
 }
 function Edit-Advanced([bool]$replace){
@@ -2509,16 +2611,21 @@ function Edit-Advanced([bool]$replace){
     $r=New-Object KeySwitch21.AdvancedRule
     $r.Key=$aCapture.CapturedKey;$r.Modifiers=$aCapture.CapturedModifiers;$r.Gesture=[string]$aGesture.SelectedItem;$r.Action=$script:advActions[[string]$aAction.SelectedItem];$r.Scope=$aScope.Text.Trim()
     $r.Payload=if($r.Action -in @('Launch','Macro')){$aPayload.Text.Trim()}elseif($r.Action -eq 'Text'){$aPayload.Text}else{''}
-    $next=@($script:editAdv)
-    if($replace){if($aList.SelectedIndex -lt 0){throw 'Select a rule to update.'};$next[$aList.SelectedIndex]=$r}else{$next+=$r}
+    $next=@(Get-AdvancedRules $script:editAdv)
+    if($replace){$idx=Get-SelectedAdvancedIndex;if($idx -lt 0){throw 'Select a rule to update.'};$next[$idx]=$r}else{$next+=$r}
     Validate-ProfileRules @(Get-ShortcutRules $script:cfg.ShortcutRules) @(Get-FunctionRows $script:cfg.FunctionRows) $next
     if($r.Action -eq 'Launch' -and !(Test-Path -LiteralPath $r.Payload -PathType Leaf)){throw 'Application file does not exist.'}
-    $script:editAdv=$next;Render-Advanced;$studioStatus.Text=(L '規則已加入；請按儲存並套用。' 'Rule edited. Save to apply.')
+    Set-AdvancedDraft $next;$studioStatus.Text=(L '規則已加入；請按儲存並套用。' 'Rule edited. Save to apply.')
   }catch{$studioStatus.Text=$_.Exception.Message}
 }
 $aAdd.Add_Click({Edit-Advanced $false});$aEdit.Add_Click({Edit-Advanced $true})
-$aDel.Add_Click({$idx=$aList.SelectedIndex;if($idx -ge 0){$script:editAdv=@(for($i=0;$i -lt $script:editAdv.Count;$i++){if($i -ne $idx){$script:editAdv[$i]}});Render-Advanced}})
-$aList.Add_SelectedIndexChanged({if($aList.SelectedIndex -ge 0){$r=$script:editAdv[$aList.SelectedIndex];$aCapture.SetCapture($r.Key,$r.Modifiers);$aGesture.SelectedItem=$r.Gesture;$aAction.SelectedItem=Advanced-Name $r.Action;$aScope.Text=$r.Scope;$aPayload.Text=$r.Payload}})
+$aDel.Add_Click({Remove-AdvancedDraft})
+$aDuplicate.Add_Click({Copy-AdvancedDraft})
+$aUndo.Add_Click({Undo-AdvancedDraft})
+$aList.Add_SelectedIndexChanged({
+  $idx=Get-SelectedAdvancedIndex;$aEdit.Enabled=($idx -ge 0);$aDel.Enabled=($idx -ge 0);$aDuplicate.Enabled=($idx -ge 0)
+  if($idx -ge 0){$r=$script:editAdv[$idx];$aCapture.SetCapture($r.Key,$r.Modifiers);$aGesture.SelectedItem=$r.Gesture;$aAction.SelectedItem=Advanced-Name $r.Action;$aScope.Text=$r.Scope;$aPayload.Text=$r.Payload}
+})
 $aBrowse.Add_Click({
   $dlg=New-Object Windows.Forms.OpenFileDialog;$dlg.Filter='Windows application (*.exe)|*.exe'
   try{if($dlg.ShowDialog($studio) -eq 'OK'){$aPayload.Text=$dlg.FileName;$aAction.SelectedItem=Advanced-Name 'Launch'}}finally{$dlg.Dispose()}
@@ -2531,7 +2638,7 @@ $aApply.Add_Click({
       if([Windows.Forms.MessageBox]::Show((L '進階動作可能啟動程式、輸入文字或截圖。請確認所有規則皆由你設定；快捷文字以本機明文儲存，請勿存放密碼。' 'Advanced actions may launch apps, type text or capture screens. Review every rule. Text is stored locally in plain text; do not store passwords.'),'LAYR','YesNo','Warning') -ne 'Yes'){return}
     }
     if($aEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
-    $script:cfg.AdvancedRules=@($script:editAdv);$script:cfg.AdvancedEnabled=$aEnabled.Checked;Save-Config
+    $script:cfg.AdvancedRules=@($script:editAdv);$script:cfg.AdvancedEnabled=$aEnabled.Checked;Save-Config;$script:advancedUndo=$null;$aUndo.Enabled=$false
     $studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
@@ -2568,7 +2675,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.5 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.6 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2615,7 +2722,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 3.8.5 Beta'
+    'LAYR 3.8.6 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -2704,7 +2811,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.5'){
+    if($latest -gt [version]'3.8.6'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -2714,6 +2821,7 @@ $releaseTimer.Add_Tick({
 })
 $releaseTimer.Start()
 function Refresh-Studio{
+  $script:visualUndo=$null;$vSearch.Clear();$aSearch.Clear()
   Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics
   $sTheme.SelectedItem=[string]$script:cfg.Theme;$sLanguage.SelectedItem=[string]$script:cfg.Language;$sAuto.Checked=[bool]$script:cfg.AutoUpdate
   $noticeCapture.Checked=[bool]$script:cfg.CaptureNotices;$noticeConnection.Checked=[bool]$script:cfg.ConnectionNotices
