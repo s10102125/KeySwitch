@@ -14,7 +14,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.0.4 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.0.5 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -111,12 +111,20 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 
 功能列反轉與自動屏蔽及 Ins 截圖互不相依，不需要設定 Fn 就可使用其他功能。
 
+## 4.0.5 選擇已安裝的應用程式
+
+鍵盤工作室 → 進階快捷鍵：按下要改的鍵（例如 HJ-821 單按 F1 的音樂播放器訊號），觸發選 Press，點「選擇應用程式」，搜尋 Spotify、Discord、Chrome 等已出現在 Windows 應用程式清單的程式。選取後新增規則、勾選啟用進階快捷鍵、儲存並套用，再關閉工作室。選擇的是 Windows AppsFolder 應用程式識別，不必尋找 EXE；保留「選擇 EXE」給未出現在清單的桌面程式。
+
+- 清單在背景讀取，支援名稱搜尋，逾時可取消。支援 Windows 清單可辨識的桌面與 Store 應用程式，不保證所有安裝程式都被列出。
+- 啟動時確認識別仍對應本機應用程式，交由非系統管理員的 Explorer 啟動，不接受任意 URL、命令列或提權備援。可攜設定檔不匯出應用程式啟動規則；完整備份還原仍維持停用。
+- 如果 F1 及 Fn+F1 送出不同訊號，只修改音樂播放器的按鍵事件即可保留原 F1。若鍵盤只送出無法攔截的多媒體指令，仍須實機測試。無需開啟功能列反轉。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.0.4（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.4-beta/LAYR-Setup-v4.0.4-x64.exe) — 單一安裝程式。
-- [v4.0.4 ZIP 備用安裝包](downloads/LAYR-v4.0.4-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.0.5（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.5-beta/LAYR-Setup-v4.0.5-x64.exe) — 單一安裝程式。
+- [v4.0.5 ZIP 備用安裝包](downloads/LAYR-v4.0.5-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -227,6 +235,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.0.5 | 已安裝應用程式搜尋與選取、保留 EXE 備援（Beta） |
 | 4.0.4 | 選用自動屏蔽、精確裝置綁定、異常結束保護及 Fn 操作提示（Beta） |
 | 4.0.3 | HP 0x0000 遮罩重試、延遲回讀、實際按鍵證明與逾時診斷（Beta） |
 | 4.0.2 | 避免非相關裝置事件反覆解除、截圖通知可開啟原生編輯器、主題 Logo（Beta） |

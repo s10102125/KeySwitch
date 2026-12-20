@@ -372,7 +372,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.4 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.5 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -426,7 +426,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.4 Beta' 627 26 125 26
+$ver=Label '4.0.5 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -656,6 +656,11 @@ namespace KeySwitch21 {
       if(keyboard!=IntPtr.Zero)UnregisterDeviceNotification(keyboard);
       usb=keyboard=IntPtr.Zero;DestroyHandle();
     }
+  }
+  public sealed class InstalledAppInfo {
+    public string Name {get;set;}
+    public string Id {get;set;}
+    public override string ToString(){return Name;}
   }
   public sealed class ShortcutRule {
     public uint Key {get;set;}
@@ -1162,6 +1167,43 @@ namespace KeySwitch21 {
       if(String.IsNullOrEmpty(payload)||payload.Length>260||!System.Text.RegularExpressions.Regex.IsMatch(payload,@"^[A-Za-z]:\\[^\r\n]+\.exe$",System.Text.RegularExpressions.RegexOptions.IgnoreCase)||payload.IndexOfAny(new[]{'"','|','<','>','*','?'})>=0||payload.Substring(2).Contains(":"))return false;
       try{return String.Equals(Path.GetFullPath(payload),payload,StringComparison.OrdinalIgnoreCase)&&!payload.StartsWith(@"\\");}catch{return false;}
     }
+    public static bool ValidAppId(string id){
+      // Opaque AppsFolder identity, never a URI, file path, argument or shell expression.
+      return !String.IsNullOrEmpty(id)&&id.Length<=260&&id==id.Trim()&&
+        System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[A-Za-z0-9_{][A-Za-z0-9_.!{}+\- ]{0,259}\z");
+    }
+    public static InstalledAppInfo[] FilterInstalledApps(InstalledAppInfo[] source,string query){
+      var apps=new List<InstalledAppInfo>();var ids=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+      query=(query??"").Trim();
+      if(source!=null)foreach(var item in source){
+        if(item==null||String.IsNullOrWhiteSpace(item.Name)||!ValidAppId(item.Id)||!ids.Add(item.Id))continue;
+        if(item.Name.IndexOf(query,StringComparison.CurrentCultureIgnoreCase)>=0||item.Id.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0)apps.Add(item);
+      }
+      apps.Sort(delegate(InstalledAppInfo a,InstalledAppInfo b){int c=StringComparer.CurrentCultureIgnoreCase.Compare(a.Name,b.Name);return c!=0?c:StringComparer.OrdinalIgnoreCase.Compare(a.Id,b.Id);});
+      return apps.ToArray();
+    }
+    const string AppsFolderName="shell:::{4234d49b-0245-4df3-b780-3893943456e1}";
+    public static System.Threading.Tasks.Task<InstalledAppInfo[]> ScanInstalledAppsAsync(){
+      var result=new System.Threading.Tasks.TaskCompletionSource<InstalledAppInfo[]>();
+      var thread=new System.Threading.Thread(delegate(){
+        try{
+          dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+          dynamic folder=shell.NameSpace(AppsFolderName);
+          if(folder==null)throw new InvalidOperationException("Windows AppsFolder unavailable.");
+          var items=new List<InstalledAppInfo>();
+          foreach(dynamic item in folder.Items()){
+            if(items.Count>=4096)break;
+            try{
+              string id=(string)item.Path,name=(string)item.Name;
+              if(ValidAppId(id)&&!String.IsNullOrWhiteSpace(name))items.Add(new InstalledAppInfo{Name=name,Id=id});
+            }catch{}
+          }
+          result.TrySetResult(FilterInstalledApps(items.ToArray(),""));
+        }catch(Exception e){result.TrySetException(e.GetBaseException());}
+      });
+      thread.IsBackground=true;thread.SetApartmentState(System.Threading.ApartmentState.STA);thread.Start();
+      return result.Task;
+    }
     public static string ValidateAdvanced(AdvancedRule[] rows,ShortcutRule[] shortcuts,FunctionRowRule[] fn){
       if(rows==null||rows.Length>24)return "最多 24 組進階快捷鍵 / maximum 24 advanced rules.";
       for(int i=0;i<rows.Length;i++){
@@ -1170,6 +1212,7 @@ namespace KeySwitch21 {
         string payload=r.Payload??"";
         if(r.Action=="Text"){if(payload.Length<1||payload.Length>500||payload.IndexOf('\0')>=0)return "Text must be 1–500 characters.";}
         else if(r.Action=="Launch"){if(!ValidLaunchPath(payload))return "Choose a local .exe path (no arguments).";}
+        else if(r.Action=="LaunchApp"){if(!ValidAppId(payload))return "Choose an installed application from the app picker.";}
         else if(r.Action=="Macro"){
           var steps=payload.Split(';');
           if(steps.Length<1||steps.Length>5)return "Macro must contain 1–5 built-in actions.";
@@ -1264,9 +1307,8 @@ namespace KeySwitch21 {
       var inputs=list.ToArray();
       if(SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))!=inputs.Length)throw new InvalidOperationException("Text input was blocked by Windows.");
     }
-    static void LaunchAsDesktopUser(string path){
-      if(!ValidLaunchPath(path)||!File.Exists(path))throw new InvalidOperationException("Application file not found or invalid.");
-      // Refuse to launch an arbitrary executable from the elevated LAYR process.
+    static dynamic VerifiedDesktopApplication(){
+      // Refuse to launch an application from the elevated LAYR process.
       // Use the existing non-elevated Explorer desktop shell, never Process.Start as fallback.
       uint pid;IntPtr desktop=GetShellWindow();GetWindowThreadProcessId(desktop,out pid);
       if(desktop==IntPtr.Zero||pid==0)throw new InvalidOperationException("Desktop shell unavailable.");
@@ -1283,11 +1325,39 @@ namespace KeySwitch21 {
       if(view==null)throw new InvalidOperationException("Cannot obtain desktop shell.");
       uint actualPid;GetWindowThreadProcessId(new IntPtr(shellHwnd),out actualPid);
       if(actualPid!=pid)throw new InvalidOperationException("Desktop shell identity changed.");
-      view.Document.Application.ShellExecute(path,"",Path.GetDirectoryName(path),"open",1);
+      return view.Document.Application;
+    }
+    static void LaunchAsDesktopUser(string path){
+      if(!ValidLaunchPath(path)||!File.Exists(path))throw new InvalidOperationException("Application file not found or invalid.");
+      dynamic application=VerifiedDesktopApplication();
+      application.ShellExecute(path,"",Path.GetDirectoryName(path),"open",1);
+    }
+    static void LaunchInstalledAppAsDesktopUser(string id){
+      if(!ValidAppId(id))throw new InvalidOperationException("Invalid installed application identity.");
+      dynamic application=VerifiedDesktopApplication();
+      dynamic folder=application.NameSpace(AppsFolderName);
+      if(folder==null)throw new InvalidOperationException("Windows AppsFolder unavailable.");
+      // Resolve only an existing AppsFolder item; no arbitrary path, URL, or elevated fallback.
+      dynamic match=null;
+      try{match=folder.ParseName(id);}catch{}
+      string actual=null;
+      if(match!=null){try{actual=(string)match.Path;}catch{}}
+      if(!String.Equals(actual,id,StringComparison.OrdinalIgnoreCase)){
+        actual=null;int count=0;
+        foreach(dynamic item in folder.Items()){
+          if(++count>4096)break;
+          string candidate=null;try{candidate=(string)item.Path;}catch{}
+          if(String.Equals(candidate,id,StringComparison.OrdinalIgnoreCase)){actual=candidate;break;}
+        }
+      }
+      if(!ValidAppId(actual)||!String.Equals(actual,id,StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("找不到已安裝的應用程式／Application not found. Please select it again.");
+      application.ShellExecute(@"shell:AppsFolder\"+actual,"","","open",1);
     }
     static void RunAdvanced(AdvancedRule r){
       if(r.Action=="Text"){SendText(r.Payload);return;}
       if(r.Action=="Launch"){LaunchAsDesktopUser(r.Payload);return;}
+      if(r.Action=="LaunchApp"){LaunchInstalledAppAsDesktopUser(r.Payload);return;}
       if(r.Action=="Macro"){foreach(string step in r.Payload.Split(';'))RunAction(step);return;}
       RunAction(r.Action);
     }
@@ -2733,7 +2803,7 @@ $pExport.Add_Click({
     if($dlg.ShowDialog($studio) -eq 'OK'){
       Store-ActiveProfile;$p=Find-Profile $script:cfg.ActiveProfile
       # Exclude attached device identities, enable flags and local paths/quick text from portable files by default.
-      $portable=@($p.AdvancedRules | Where-Object {$_.Action -notin @('Launch','Text')})
+      $portable=@($p.AdvancedRules | Where-Object {$_.Action -notin @('Launch','LaunchApp','Text')})
       $out=[pscustomobject]@{Schema='KeyRelay.Profile.1';Name=$p.Name;ShortcutRules=@($p.ShortcutRules);FunctionRows=@($p.FunctionRows);AdvancedRules=$portable}
       $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $dlg.FileName -Encoding UTF8
       $studioStatus.Text=(L '已匯出（排除啟動路徑與快捷文字）。' 'Exported (launch paths and quick text excluded).')
@@ -2750,7 +2820,7 @@ $pImport.Add_Click({
     $name=([string]$data.Name).Trim();if(@($script:cfg.Profiles | Where-Object {$_.Name -eq $name}).Count){$name=($name.Substring(0,[Math]::Min(25,$name.Length))+' imported '+(Get-Date -Format 'HHmmss'))}
     Validate-ProfileName $name
     $normal=@(Get-ShortcutRules $data.ShortcutRules);$fnrows=@(Get-FunctionRows $data.FunctionRows)
-    $adv=@(Get-AdvancedRules @($data.AdvancedRules | Where-Object {$_.Action -notin @('Launch','Text')}))
+    $adv=@(Get-AdvancedRules @($data.AdvancedRules | Where-Object {$_.Action -notin @('Launch','LaunchApp','Text')}))
     Validate-ProfileRules $normal $fnrows $adv
     $p=New-Profile $name $false;$p.ShortcutRules=$normal;$p.FunctionRows=$fnrows;$p.AdvancedRules=$adv
     $script:cfg.Profiles=@($script:cfg.Profiles)+@($p);Save-Config;Refresh-Profiles;$studioStatus.Text=(L '匯入完成；所有規則停用，請檢查後手動啟用。' 'Imported disabled. Review before enabling.')
@@ -2770,17 +2840,19 @@ $aCapture=Studio-Capture $advancedTab 18 217 260
 $aGesture=Studio-Combo $advancedTab 292 217 172 @('Press','Double','Hold')
 $script:advActions=[ordered]@{}
 foreach($name in $script:shortcutActions.Keys){$script:advActions[$name]=$script:shortcutActions[$name]}
+$script:advActions[(L '啟動已安裝的應用程式' 'Launch installed app')]='LaunchApp'
 $script:advActions[(L '啟動應用程式（選擇 EXE）' 'Launch app (EXE)')]='Launch'
 $script:advActions[(L '輸入快捷文字' 'Insert text')]='Text'
 $script:advActions[(L '執行動作序列' 'Action sequence')]='Macro'
 $aAction=Studio-Combo $advancedTab 478 217 348 @($script:advActions.Keys)
 $null=Studio-Label $advancedTab (L '限定前景應用程式（例如 notepad.exe；留白為全域）' 'Foreground app (e.g. notepad.exe; blank = global)') 18 260 808 23
 $aScope=Studio-Text $advancedTab 18 285 808 30
-$null=Studio-Label $advancedTab (L '動作參數：EXE 路徑／文字／巨集動作代碼（以 ; 分隔，最多 5 步）' 'Payload: EXE path / text / macro action codes (semicolon delimited, max 5)') 18 325 808 25
-$aPayload=Studio-Text $advancedTab 18 351 650 66 $true
-$aBrowse=Studio-Button $advancedTab (L '選擇 EXE' 'Browse EXE') 680 351 146 33
-$aMacro=Studio-Button $advancedTab (L '巨集範例' 'Macro sample') 680 388 146 29
-$null=Studio-Label $advancedTab (L 'Double：420ms 內按兩次；Hold：650ms。未達條件時快捷鍵仍被保留，不傳出原按鍵。' 'Double: 420ms; Hold: 650ms. A reserved advanced shortcut does not pass through if the gesture fails.') 18 425 808 42
+$null=Studio-Label $advancedTab (L '動作參數：點「選擇應用程式」，或設定 EXE／文字／巨集（最多 5 步）' 'Payload: pick an app, or set an EXE / text / macro (max 5 steps)') 18 325 808 25
+$aPayload=Studio-Text $advancedTab 18 351 650 75 $true
+$aPick=Studio-Button $advancedTab (L '選擇應用程式' 'Choose app') 680 351 146 25
+$aBrowse=Studio-Button $advancedTab (L '選擇 EXE' 'Browse EXE') 680 377 146 25
+$aMacro=Studio-Button $advancedTab (L '巨集範例' 'Macro sample') 680 403 146 25
+$null=Studio-Label $advancedTab (L 'Double：420ms 內按兩次；Hold：650ms。未達條件時快捷鍵仍被保留，不傳出原按鍵。' 'Double: 420ms; Hold: 650ms. A reserved advanced shortcut does not pass through if the gesture fails.') 18 432 808 38
 $aAdd=Studio-Button $advancedTab (L '新增規則' 'Add rule') 18 472 150 32
 $aEdit=Studio-Button $advancedTab (L '更新選取' 'Update selected') 176 472 150 32
 $aDel=Studio-Button $advancedTab (L '移除選取' 'Remove selected') 334 472 150 32
@@ -2842,7 +2914,7 @@ function Edit-Advanced([bool]$replace){
     if(!$aCapture.CapturedKey){throw 'Capture a shortcut first.'}
     $r=New-Object KeySwitch21.AdvancedRule
     $r.Key=$aCapture.CapturedKey;$r.Modifiers=$aCapture.CapturedModifiers;$r.Gesture=[string]$aGesture.SelectedItem;$r.Action=$script:advActions[[string]$aAction.SelectedItem];$r.Scope=$aScope.Text.Trim()
-    $r.Payload=if($r.Action -in @('Launch','Macro')){$aPayload.Text.Trim()}elseif($r.Action -eq 'Text'){$aPayload.Text}else{''}
+    $r.Payload=if($r.Action -in @('Launch','LaunchApp','Macro')){$aPayload.Text.Trim()}elseif($r.Action -eq 'Text'){$aPayload.Text}else{''}
     $next=@(Get-AdvancedRules $script:editAdv)
     if($replace){$idx=Get-SelectedAdvancedIndex;if($idx -lt 0){throw 'Select a rule to update.'};$next[$idx]=$r}else{$next+=$r}
     Validate-ProfileRules @(Get-ShortcutRules $script:cfg.ShortcutRules) @(Get-FunctionRows $script:cfg.FunctionRows) $next
@@ -2858,6 +2930,64 @@ $aList.Add_SelectedIndexChanged({
   $idx=Get-SelectedAdvancedIndex;$aEdit.Enabled=($idx -ge 0);$aDel.Enabled=($idx -ge 0);$aDuplicate.Enabled=($idx -ge 0)
   if($idx -ge 0){$r=$script:editAdv[$idx];$aCapture.SetCapture($r.Key,$r.Modifiers);$aGesture.SelectedItem=$r.Gesture;$aAction.SelectedItem=Advanced-Name $r.Action;$aScope.Text=$r.Scope;$aPayload.Text=$r.Payload}
 })
+$script:appScanTask=$null
+function Open-InstalledAppPicker{
+  $dlg=New-Object Windows.Forms.Form
+  $dlg.Text=(L 'LAYR｜選擇已安裝的應用程式' 'LAYR | Choose installed app')
+  $dlg.ClientSize=New-Object Drawing.Size(540,440);$dlg.StartPosition='CenterParent'
+  $dlg.Font=$f.Font;$dlg.BackColor=$baseColor;$dlg.ForeColor=$ink;$dlg.AutoScaleMode='Dpi';$dlg.MinimizeBox=$false
+  Enable-WindowFit $dlg
+  $null=Studio-Label $dlg (L '搜尋名稱，例如 Spotify、Chrome、Discord' 'Search by name, e.g. Spotify, Chrome, Discord') 18 14 504 26
+  $find=Studio-Text $dlg 18 43 504 30
+  $list=Studio-List $dlg 18 85 504 285
+  $info=Studio-Label $dlg (L '正在讀取 Windows 應用程式清單…' 'Loading Windows apps…') 18 373 504 23
+  $ok=Studio-Button $dlg (L '選擇' 'Choose') 18 400 118 30
+  $cancel=Studio-Button $dlg (L '取消' 'Cancel') 404 400 118 30
+  $ok.Enabled=$false;$ok.DialogResult='OK';$cancel.DialogResult='Cancel';$dlg.AcceptButton=$ok;$dlg.CancelButton=$cancel
+  Name-Control $find '搜尋應用程式' 'Search installed apps'
+  Name-Control $list '已安裝的應用程式' 'Installed applications'
+  $model=[pscustomobject]@{Apps=@();Started=[DateTime]::UtcNow}
+  $refresh={
+    $list.BeginUpdate()
+    try{
+      $list.Items.Clear()
+      foreach($app in [KeySwitch21.HotkeyWindow]::FilterInstalledApps([KeySwitch21.InstalledAppInfo[]]$model.Apps,$find.Text)){[void]$list.Items.Add($app)}
+      $ok.Enabled=$false
+      $info.Text=("{0} / {1}" -f $list.Items.Count,$model.Apps.Count)
+    }finally{$list.EndUpdate()}
+  }.GetNewClosure()
+  $find.Add_TextChanged($refresh)
+  $list.Add_SelectedIndexChanged({$ok.Enabled=($null -ne $list.SelectedItem)}.GetNewClosure())
+  $list.Add_DoubleClick({if($list.SelectedItem){$dlg.DialogResult='OK';$dlg.Close()}}.GetNewClosure())
+  $clock=New-Object Windows.Forms.Timer;$clock.Interval=120
+  try{
+    # Reuse unfinished scans after cancellation; no unbounded background retries.
+    if(!$script:appScanTask -or $script:appScanTask.IsCompleted){$script:appScanTask=[KeySwitch21.HotkeyWindow]::ScanInstalledAppsAsync()}
+    $task=$script:appScanTask
+    $clock.Add_Tick({
+      if($task.IsCompleted){
+        $clock.Stop()
+        try{$model.Apps=@($task.GetAwaiter().GetResult());& $refresh}
+        catch{$info.Text='Windows app list unavailable / 無法讀取應用程式清單';$ok.Enabled=$false}
+      }elseif(([DateTime]::UtcNow-$model.Started).TotalSeconds -ge 12){
+        $clock.Stop();$info.Text='讀取逾時，可取消並使用 EXE / Scan timed out';$ok.Enabled=$false
+      }
+    }.GetNewClosure())
+    $clock.Start()
+    if($dlg.ShowDialog($studio) -eq 'OK' -and $list.SelectedItem){return $list.SelectedItem}
+  }finally{$clock.Stop();$clock.Dispose();$dlg.Dispose()}
+}
+$aAction.Add_SelectedIndexChanged({
+  $installed=($script:advActions[[string]$aAction.SelectedItem] -eq 'LaunchApp')
+  $aPayload.ReadOnly=$installed
+  if($installed){$aPayload.Clear();$studioStatus.Text=(L '請點「選擇應用程式」從 Windows 清單挑選。' 'Click Choose app to select from the Windows list.')}
+})
+$aPick.Add_Click({
+  try{
+    $app=Open-InstalledAppPicker
+    if($app){$aAction.SelectedItem=Advanced-Name 'LaunchApp';$aPayload.Text=$app.Id;$studioStatus.Text=((L '已選取：' 'Selected: ')+$app.Name+(L '；新增規則後再儲存並套用。' '; add the rule and save.'))}
+  }catch{$studioStatus.Text=$_.Exception.Message}
+})
 $aBrowse.Add_Click({
   $dlg=New-Object Windows.Forms.OpenFileDialog;$dlg.Filter='Windows application (*.exe)|*.exe'
   try{if($dlg.ShowDialog($studio) -eq 'OK'){$aPayload.Text=$dlg.FileName;$aAction.SelectedItem=Advanced-Name 'Launch'}}finally{$dlg.Dispose()}
@@ -2866,7 +2996,7 @@ $aMacro.Add_Click({$aAction.SelectedItem=Advanced-Name 'Macro';$aPayload.Text='V
 $aApply.Add_Click({
   try{
     Validate-ProfileRules @(Get-ShortcutRules $script:cfg.ShortcutRules) @(Get-FunctionRows $script:cfg.FunctionRows) $script:editAdv
-    if($aEnabled.Checked -and @($script:editAdv | Where-Object {$_.Action -in @('Launch','Text','Macro')}).Count -gt 0){
+    if($aEnabled.Checked -and @($script:editAdv | Where-Object {$_.Action -in @('Launch','LaunchApp','Text','Macro')}).Count -gt 0){
       if([Windows.Forms.MessageBox]::Show((L '進階動作可能啟動程式、輸入文字或截圖。請確認所有規則皆由你設定；快捷文字以本機明文儲存，請勿存放密碼。' 'Advanced actions may launch apps, type text or capture screens. Review every rule. Text is stored locally in plain text; do not store passwords.'),'LAYR','YesNo','Warning') -ne 'Yes'){return}
     }
     if($aEnabled.Checked -and (Test-Path -LiteralPath $fnPause)){Remove-Item -LiteralPath $fnPause -Force}
@@ -2972,7 +3102,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.4 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.5 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3019,7 +3149,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.4 Beta'
+    'LAYR 4.0.5 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3109,7 +3239,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.4'){
+    if($latest -gt [version]'4.0.5'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
