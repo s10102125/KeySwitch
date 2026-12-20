@@ -317,6 +317,7 @@ $script:armed=$false
 $script:baseline=$null
 $script:filter=$null
 $script:filterLast=''
+$script:filterProofShown=$false
 $script:filterNoticeQueue=New-Object 'System.Collections.Generic.Queue[object]'
 $script:filterNoticeNext=0L
 $script:closing=$false
@@ -351,7 +352,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.2 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.3 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -405,7 +406,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.2 Beta' 627 26 125 26
+$ver=Label '4.0.3 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -2948,7 +2949,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.2 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.3 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2995,7 +2996,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.2 Beta'
+    'LAYR 4.0.3 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3085,7 +3086,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.2'){
+    if($latest -gt [version]'4.0.3'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3365,8 +3366,14 @@ $timer.Add_Tick({
   $message=$script:filter.Status
   if($message -ne $script:filterLast){
     $script:filterLast=$message;State $message
-    if($script:filter.IsAwaitingProof -and $message -like "*15 秒*"){Show-Window;[void]$test.Focus()}
   }
+  if($script:filter.IsAwaitingProof){
+    if(!$script:filterProofShown){
+      $script:filterProofShown=$true
+      # The visible status and the separate tray notice explain proof is not protection success.
+      if($f.Visible){[void]$test.Focus()}
+    }
+  }else{$script:filterProofShown=$false}
   if($script:exitWatch){
     $decision=Exit-RecoveryDecision $script:filter.IsRunning $script:filter.ReleaseFailed $script:exitWatch.ElapsedMilliseconds
     if($decision -eq 'Timeout'){
@@ -3431,7 +3438,7 @@ $bArm.Add_Click({
     Save-Config
     Remove-Item -LiteralPath $pause -Force -ErrorAction SilentlyContinue
     if(Test-Path -LiteralPath $pause){throw '無法解除暫停旗標。'}
-    $script:filter=$session;$script:filterLast=''
+    $script:filter=$session;$script:filterLast='';$script:filterProofShown=$false
     $session.Start();$script:armed=$true
     $test.Clear()
     State '正在檢查過濾驅動及指定鍵盤…'

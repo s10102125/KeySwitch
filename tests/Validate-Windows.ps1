@@ -138,6 +138,19 @@ Write-Host 'Blocking notification lifecycle, initial/reconnect deduplication and
 if(![KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,1600,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,1601,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,99,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(-1,0,1500)){throw 'Driver observation freshness regression'}
 if(![KeySwitch23.HpInputFilter]::IsClearedFilter(0) -or [KeySwitch23.HpInputFilter]::IsClearedFilter(1) -or [KeySwitch23.HpInputFilter]::IsClearedFilter(65535)){throw 'Driver clear-mask verification regression'}
 Write-Host 'Driver observation start-age and clear-mask checks passed (synthetic values, no driver).'
+$maskType=[KeySwitch23.HpInputFilter]
+if(![KeySwitch23.HpInputFilter]::RequiresDefinedMaskRetry(0) -or ![KeySwitch23.HpInputFilter]::RequiresDefinedMaskRetry(1) -or [KeySwitch23.HpInputFilter]::RequiresDefinedMaskRetry(15) -or [KeySwitch23.HpInputFilter]::RequiresDefinedMaskRetry(65535)){throw 'Defined keyboard-mask fallback classification regression'}
+if([KeySwitch23.HpInputFilter]::ClassifyFilterMask(0) -ne 'proof' -or [KeySwitch23.HpInputFilter]::ClassifyFilterMask(7) -ne 'partial' -or [KeySwitch23.HpInputFilter]::ClassifyFilterMask(127) -ne 'confirmed'){throw 'Zero/partial/confirmed mask classification regression'}
+$p=New-Object KeySwitch23.PhysicalProof
+if($p.Observe(30,1) -or $p.Observe(30,8) -or $p.Observe(0,0) -or $p.Observe(30,0) -or $p.Observe(48,0) -or !$p.Observe(30,1)){throw 'Physical down/up pairing regression'}
+$p.Reset()
+if($p.Observe(30,0) -or $p.Observe(30,3) -or !$p.Observe(30,1)){throw 'Extended-key identity regression'}
+$p.Reset()
+if($p.Observe(30,0) -or $p.Observe(30,0) -or !$p.Observe(30,1)){throw 'Repeat down proof regression'}
+$p.Reset()
+if($p.Packets -ne 0 -or $p.DownSeen -or $p.UpSeen -or [KeySwitch23.HpInputFilter]::ProofTimeoutMessage(0,0,$p) -notmatch '0x0000'){throw 'Proof reset/timeout diagnostics regression'}
+Write-Host 'Zero-mask fallback, bounded physical proof matching and safe timeout diagnostics passed (synthetic values, no driver).'
+
 
 # Exercise the actual independent recovery functions using disposable paths, no PnP.
 & {

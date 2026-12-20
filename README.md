@@ -14,7 +14,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.0.2 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.0.3 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -96,12 +96,17 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 直接截圖後可點通知或「在剪取工具中編輯」，將該張截圖透過 Windows 共用檔案權杖提供給原生剪取工具（需相容版本）；存檔通知仍保留開啟資料夾按鈕。只按 Ins 不會寫入圖片庫；點編輯時才建立本機暫存 PNG，舊暫存於下次編輯時清理。
 - GitHub README 的 Logo 隨深淺主題切換。真實 USB／藍牙掉線、原生編輯器實際啟動及 HP 硬體待驗。
 
+## 4.0.3 HP 驅動回讀與屏蔽驗證
+- 對 HPQ8001 的 ALL 遮罩回讀為零或部分值時，安全清除後嘗試已定義的鍵盤遮罩；回讀為零仍需新鮮的實體內建鍵盤按下／放開證據。
+- 新增延遲遮罩回讀確認與 30 秒有界驗證、驗證中通知、按下／放開進度及精確逾時原因。每個新驅動 context 必須重新取得證據，未確認時解除而不假報成功；不記錄鍵值。
+- HP Victus 15 實機的 0x0000 是否消失仍待驗，不放寬外接裝置與安全恢復檢查。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.0.2（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.2-beta/LAYR-Setup-v4.0.2-x64.exe) — 單一安裝程式。
-- [v4.0.2 ZIP 備用安裝包](downloads/LAYR-v4.0.2-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.0.3（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.3-beta/LAYR-Setup-v4.0.3-x64.exe) — 單一安裝程式。
+- [v4.0.3 ZIP 備用安裝包](downloads/LAYR-v4.0.3-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -187,7 +192,7 @@ Fn 多由鍵盤韌體處理，Windows 未必能取得原始 Fn。快捷鍵欄可
 3. 雙擊 Setup EXE 或在 ZIP 解壓縮後執行 `Install.cmd`，接受管理員權限提示；舊設定會保留。
 4. 若要測試內建鍵盤屏蔽，請先閱讀 [驅動風險及安裝流程](src/使用說明.txt)，再決定是否由開始功能表選擇「安裝選用鍵盤驅動」或執行 `DriverSetup.cmd`。已安裝驅動者不必重新安裝。
 5. 拔除接收器或中斷藍牙鍵盤，按「斷開後掃描」；重新接上或連線後按「連接後掃描」。選擇正確的內建與外接鍵盤，先驗證外接鍵盤可用，再啟用屏蔽。
-6. 若畫面要求驗證，15 秒內按下並放開內建鍵盤的一個英文字母。拔除 USB 接收器或中斷藍牙連線，確認內建鍵盤恢復。
+6. 若畫面要求驗證，30 秒內按下並放開筆電內建鍵盤的 A 鍵。拔除 USB 接收器或中斷藍牙連線，確認內建鍵盤恢復。
 
 只需要快捷鍵或截圖？直接開啟「快捷鍵管理」，無須安裝過濾驅動。
 
@@ -210,6 +215,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.0.3 | HP 0x0000 遮罩重試、延遲回讀、實際按鍵證明與逾時診斷（Beta） |
 | 4.0.2 | 避免非相關裝置事件反覆解除、截圖通知可開啟原生編輯器、主題 Logo（Beta） |
 | 4.0.1 | Win+Ins 開始功能表抑制、屏蔽啟用／解除通知（Beta） |
 | 4.0.0 | 安全復原分離、驅動觀察與解除驗證、完整發布包檢查（Beta） |
