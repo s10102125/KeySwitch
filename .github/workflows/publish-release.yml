@@ -23,15 +23,34 @@ jobs:
       - name: Validate source and safety rules
         shell: powershell
         run: ./tests/Validate-Windows.ps1
+      # Published releases remain immutable; README and branding can change on main
+      # without rebuilding a historical package from newer documentation.
+      - name: Check existing release
+        id: release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Continue'
+          $version=(Get-Content VERSION -Raw).Trim()
+          $tag="v$version-beta"
+          & gh release view $tag --json tagName 2>$null
+          $exists=$LASTEXITCODE -eq 0
+          # Clear the native exit status before emitting a successful step result.
+          $global:LASTEXITCODE=0
+          "exists=$($exists.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Build and verify setup
+        if: steps.release.outputs.exists != 'true'
         shell: powershell
         run: ./installer/Build-Release.ps1
       - name: Upload setup and ZIP build
+        if: steps.release.outputs.exists != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LAYR-Windows
           path: dist/*
       - name: Publish official GitHub prerelease
+        if: steps.release.outputs.exists != 'true'
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}

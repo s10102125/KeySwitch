@@ -1,6 +1,10 @@
 # LAYR
 
-<img src="docs/assets/layr-wordmark.png" alt="LAYR" width="260">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/layr-wordmark-dark-mode.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/layr-wordmark.png">
+  <img src="docs/assets/layr-wordmark.png" alt="LAYR" width="260">
+</picture>
 
 **Your keys. Your rules.**
 

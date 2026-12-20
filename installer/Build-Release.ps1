@@ -48,7 +48,7 @@ try{
   $prefix="LAYR-$version/"
   $expected=@{}
   foreach($file in (Get-ChildItem -LiteralPath $src -File)){$expected[$prefix+$file.Name]=$file.FullName}
-  foreach($name in @('README.md','CHANGELOG.md','SUPPORT.md','RELEASE-READINESS.md','tests/HP-acceptance.md','docs/assets/layr-icon.png','docs/assets/layr-symbol.png','docs/assets/layr-wordmark.png')){
+  foreach($name in @('README.md','CHANGELOG.md','SUPPORT.md','RELEASE-READINESS.md','tests/HP-acceptance.md','docs/assets/layr-icon.png','docs/assets/layr-symbol.png','docs/assets/layr-wordmark.png','docs/assets/layr-wordmark-dark-mode.png')){
     $expected[$prefix+$name]=Join-Path $root $name
   }
   $archive=[IO.Compression.ZipFile]::OpenRead($zip)
