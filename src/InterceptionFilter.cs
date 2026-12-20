@@ -1,4 +1,4 @@
-﻿// LAYR 4.0.1 beta experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 4.0.2 beta experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -83,8 +83,8 @@ namespace KeySwitch23
         // Pure message construction, independently tested without a driver.
         public static RecoveryNotification RecoveryMessage(int serial,string reason,bool released){
             if(!released)return new RecoveryNotification(serial,"內建鍵盤恢復未確認","請使用緊急恢復或重新開機。",true);
-            string title=reason=="usb-missing"?"外接鍵盤已斷開":reason=="bluetooth-unconfirmed"?"藍牙鍵盤未確認連線":reason=="pause"?"已取消鍵盤屏蔽":reason=="power"?"睡眠／喚醒安全暫停":reason=="auto-error"?"屏蔽已自動停止":"裝置變更，已暫時解除屏蔽";
-            return new RecoveryNotification(serial,title,"LAYR 已解除內建鍵盤輸入屏蔽。");
+            string title=reason=="usb-missing"?"外接鍵盤已斷開":reason=="bluetooth-unconfirmed"?"藍牙鍵盤未確認連線":reason=="pause"?"已取消鍵盤屏蔽":reason=="power"?"睡眠／喚醒安全暫停":reason=="auto-error"?"屏蔽已自動停止":reason=="check-retry"?"裝置確認暫時失敗":"裝置變更，已暫時解除屏蔽";
+            return new RecoveryNotification(serial,title,reason=="check-retry"?"已解除屏蔽；等待新一輪安全確認。":"LAYR 已解除內建鍵盤輸入屏蔽。");
         }
         public static RecoveryNotification ProtectionMessage(int serial,string kind){
             return kind=="reconnected"?new RecoveryNotification(serial,"外接鍵盤已重新連線","已重新確認內建鍵盤屏蔽。"):new RecoveryNotification(serial,"內建鍵盤屏蔽已啟用","已確認屏蔽；請確認外接鍵盤正常。");
@@ -112,10 +112,13 @@ namespace KeySwitch23
             if(last==null||last.Title!="內建鍵盤恢復未確認")
                 notifications.Publish(RecoveryMessage(++noticeSerial,"failure",false));
         }
-        private int deviceRevision;
+        private int deviceRevision,topologyRevision;
         public bool IsAwaitingProof { get { return awaitingProof; } }
         // The UI increments this on WM_DEVICECHANGE; the worker owns the driver context.
         public void NotifyDeviceChange(){Interlocked.Increment(ref deviceRevision);}
+        // Generic topology/arrival events request an immediate selected-device check;
+        // actual removal and power events still take the immediate release path.
+        public void NotifyTopologyChange(){Interlocked.Increment(ref topologyRevision);}
         private volatile string status = "準備中";
         private Thread worker;
         public bool IsRunning { get { return running; } }
@@ -275,6 +278,8 @@ namespace KeySwitch23
                 long lastSafe=-10000,nextProbe=0,started=0,proofDeadline=0;
                 long previousWall=DateTime.UtcNow.Ticks;
                 int revision=Interlocked.CompareExchange(ref deviceRevision,0,0);
+                int topology=Interlocked.CompareExchange(ref topologyRevision,0,0);
+                bool refresh=false,probeExpired=false;
                 bool valid=false,obsolete=false,provedInSession=false;
                 // Only an ephemeral scan code is kept for a down/up pairing. No input is logged.
                 int proofKey=-1;
@@ -296,32 +301,44 @@ namespace KeySwitch23
                         lastSafe=-10000;nextProbe=now+180;
                         status="裝置已變更・正在安全確認外接鍵盤…";
                     }
-                    if(pending==null && now>=nextProbe){
-                        started=now;obsolete=false;
-                        pending=KeySwitch22.DeviceProbe.SnapshotAsync();
+                    int currentTopology=Interlocked.CompareExchange(ref topologyRevision,0,0);
+                    if(currentTopology!=topology){
+                        topology=currentTopology;refresh=true;
+                        // Never use an in-flight pre-change result to arm a new context.
+                        if(context==IntPtr.Zero){valid=false;lastSafe=-10000;obsolete=pending!=null;}
+                    }
+                    if(pending==null && (refresh||now>=nextProbe)){
+                        started=now;obsolete=false;refresh=false;probeExpired=false;
+                        pending=KeySwitch22.DeviceProbe.SnapshotSelectedAsync(new[]{internalId,externalId});
                     }
                     if(pending!=null && pending.IsCompleted){
                         if(!obsolete){
-                            if(!ConnectionNoticeTracker.FreshObservation(started,watch.ElapsedMilliseconds,1500)){
-                                Release(api,ref context,ref target);
-                                throw new TimeoutException("裝置觀察結果逾期，已要求解除屏蔽。");
+                            if(pending.Status!=TaskStatus.RanToCompletion||!ConnectionNoticeTracker.FreshObservation(started,watch.ElapsedMilliseconds,1500)){
+                                if(pending.IsFaulted){var ignored=pending.Exception;}
+                                valid=false;lastSafe=-10000;
+                                Release(api,ref context,ref target);PublishRecovery("check-retry");
+                                proofKey=-1;proofDeadline=0;nextProbe=watch.ElapsedMilliseconds+700;
+                                status="裝置確認暫時失敗・已解除屏蔽，等待重試";
+                            }else{
+                                valid=ValidSnapshot(pending.Result);
+                                if(valid)lastSafe=started;
+                                if(context!=IntPtr.Zero&&(!valid||!StillTarget(api,context,target))){
+                                    if(valid)throw new InvalidOperationException("內建鍵盤驅動識別已變更，已停止屏蔽。");
+                                    Release(api,ref context,ref target);proofKey=-1;proofDeadline=0;
+                                }
+                                if(recoveryPending)PublishRecovery(valid||externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
+                                nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
                             }
-                            valid=ValidSnapshot(pending.Result);
-                            if(valid)lastSafe=started;
-                            if(!valid && context!=IntPtr.Zero){
-                                Release(api,ref context,ref target);
-                                proofKey=-1;proofDeadline=0;
-                            }
-                            // Even a successful rescan must announce a prior temporary release.
-                            if(recoveryPending)PublishRecovery(valid||externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
-                            // Slow safety fallback even if USB notifications are not delivered.
-                            nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
                         }
-                        pending=null;obsolete=false;
+                        if(pending.IsFaulted){var ignored=pending.Exception;}
+                        pending=null;obsolete=false;probeExpired=false;
                     }
-                    if(pending!=null && now-started>1500){
-                        Release(api,ref context,ref target);
-                        throw new TimeoutException("裝置檢查逾時，已解除屏蔽。");
+                    if(pending!=null && !probeExpired && now-started>1500){
+                        probeExpired=true;obsolete=true;valid=false;lastSafe=-10000;
+                        Release(api,ref context,ref target);PublishRecovery("check-retry");
+                        proofKey=-1;proofDeadline=0;nextProbe=now+700;
+                        status="裝置查詢逾時・已解除屏蔽，等待安全重試";
+                        // Wait for the single pending scan; never spawn unbounded retries.
                     }
                     if(context!=IntPtr.Zero && !LiveBluetooth()){
                         valid=false;Release(api,ref context,ref target);PublishRecovery("bluetooth-unconfirmed");proofKey=-1;proofDeadline=0;lastSafe=-10000;nextProbe=now;
@@ -329,21 +346,26 @@ namespace KeySwitch23
                     if(context!=IntPtr.Zero && (!valid||!ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100))){
                         Release(api,ref context,ref target);
                         proofKey=-1;proofDeadline=0;
-                        if(valid)throw new TimeoutException("裝置確認已過期，已解除屏蔽。");
+                        if(valid){valid=false;lastSafe=-10000;PublishRecovery("check-retry");nextProbe=now;status="裝置觀察逾期・已解除屏蔽，等待重新確認";}
                     }
-                    if(valid && LiveBluetooth() && context==IntPtr.Zero && ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,1000)){
+                    if(valid && !refresh && pending==null && LiveBluetooth() && context==IntPtr.Zero && ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,1000)){
                         status="正在確認 HP 內建鍵盤和指定外接鍵盤…";
                         context=api.Create();
                         if(context==IntPtr.Zero)throw new InvalidOperationException("Interception 驅動未載入、被阻擋或已被其他程式使用。");
                         target=FindDevice(api,context);
                         long confirmationStarted=watch.ElapsedMilliseconds;
-                        Task<KeySwitch22.KeyboardInfo[]> confirmation=KeySwitch22.DeviceProbe.SnapshotAsync();
-                        if(!confirmation.Wait(1200)||!ConnectionNoticeTracker.FreshObservation(confirmationStarted,watch.ElapsedMilliseconds,1200)){
-                            Release(api,ref context,ref target);
-                            throw new TimeoutException("裝置確認逾時。");
+                        Task<KeySwitch22.KeyboardInfo[]> confirmation=KeySwitch22.DeviceProbe.SnapshotSelectedAsync(new[]{internalId,externalId});
+                        bool confirmed=false;
+                        try{confirmed=confirmation.Wait(1200)&&confirmation.Status==TaskStatus.RanToCompletion&&ConnectionNoticeTracker.FreshObservation(confirmationStarted,watch.ElapsedMilliseconds,1200);}catch(AggregateException){}
+                        if(!confirmed){
+                            Release(api,ref context,ref target);PublishRecovery("check-retry");
+                            valid=false;lastSafe=-10000;nextProbe=watch.ElapsedMilliseconds+700;
+                            if(!confirmation.IsCompleted){pending=confirmation;started=confirmationStarted;obsolete=true;probeExpired=true;}
+                            status="裝置確認暫時失敗・未啟用屏蔽，等待重試";
+                            continue;
                         }
                         if(!ValidSnapshot(confirmation.Result)||!LiveBluetooth()||StopRequested()||
-                           Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision){
+                           (Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology)){
                             Release(api,ref context,ref target);
                             if(StopRequested())break;
                             valid=false;lastSafe=-10000;nextProbe=watch.ElapsedMilliseconds+180;
@@ -373,6 +395,7 @@ namespace KeySwitch23
                                 throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
                         }
                         if(Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision)continue;
+                        if(Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology){Release(api,ref context,ref target);valid=false;lastSafe=-10000;nextProbe=now;continue;}
                         proofKey=-1;
                         if(accepted==0){
                             // Some driver versions return zero even though ALL was requested.

@@ -74,6 +74,27 @@ if(@([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,16,$true,$true)).C
    @([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,0,$false,$true)).Count -or
    @([KeySwitch21.HotkeyWindow]::ScreenshotStartMaskKeys(45,8,0,$true,$false)).Count){throw 'Menu mask should be gated'}
 Write-Host 'Win+Insert Start-menu mask plan passed (synthetic inputs, no key injection).'
+$editUri=[KeySwitch21.HotkeyWindow]::SnippingEditorUri('a&filePath=x#y')
+if($editUri -ne 'ms-screensketch:edit?source=LAYR&isTemporary=true&sharedAccessToken=a%26filePath%3Dx%23y' -or $editUri -match '[?&]filePath='){throw 'Snipping Tool URI must contain only a safely encoded shared token'}
+if(![KeySwitch21.HotkeyWindow]::IsEditorCacheFile('LAYR-Editor-0123456789abcdef0123456789abcdef.png') -or
+   [KeySwitch21.HotkeyWindow]::IsEditorCacheFile('Screenshot_1.png') -or
+   [KeySwitch21.HotkeyWindow]::IsEditorCacheFile('..\LAYR-Editor-0123456789abcdef0123456789abcdef.png')){throw 'Editor-cache cleanup name guard regression'}
+Write-Host 'Snipping Tool shared-token URI and cache-name checks passed (no editor launched).'
+if([KeySwitch21.DeviceWatch]::DeviceChangeKind(0x219,7) -ne 1 -or
+   [KeySwitch21.DeviceWatch]::DeviceChangeKind(0x219,0x8000) -ne 1 -or
+   [KeySwitch21.DeviceWatch]::DeviceChangeKind(0x219,0x8003) -ne 2 -or
+   [KeySwitch21.DeviceWatch]::DeviceChangeKind(0x219,0x8004) -ne 2 -or
+   [KeySwitch21.DeviceWatch]::DeviceChangeKind(0x218,4) -ne 2 -or
+   [KeySwitch21.DeviceWatch]::DeviceChangeKind(0x218,7) -ne 2 -or
+   [KeySwitch21.DeviceWatch]::DeviceChangeKind(0x219,0) -ne 0){throw 'Device notification safety classification regression'}
+$selected=[string[]]@('ACPI\HPQ8001\A','HID\VID_1111&PID_2222\A')
+if(![KeySwitch22.DeviceProbe]::SelectedInstance('hid\vid_1111&pid_2222\a',$selected) -or
+   [KeySwitch22.DeviceProbe]::SelectedInstance('HID\VID_1111&PID_2222\B',$selected) -or
+   [KeySwitch22.DeviceProbe]::SelectedInstance('',$selected)){throw 'Selected-device scan identity regression'}
+$retry=[KeySwitch23.HpInputFilter]::RecoveryMessage(1,'check-retry',$true)
+if($retry.IsFailure -or !$retry.Title -or !$retry.Detail){throw 'Retry recovery notice regression'}
+Write-Host 'Generic topology versus hard removal safety classification and exact selected-device filtering passed.'
+
 
 if([KeySwitch21.HotkeyWindow]::SnippingHookAction(45,0,0,$true,$true) -ne 3 -or
    [KeySwitch21.HotkeyWindow]::SnippingHookAction(45,8,0,$true,$true) -ne 2 -or

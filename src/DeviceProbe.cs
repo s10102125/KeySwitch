@@ -163,7 +163,15 @@ namespace KeySwitch22
             }
             return Classify(id,ancestors.ToArray(),complete);
         }
-        public static KeyboardInfo[] Snapshot()
+        public static bool SelectedInstance(string id, string[] selected) {
+            if(String.IsNullOrEmpty(id))return false;
+            if(selected==null)return true;
+            foreach(string candidate in selected)
+                if(String.Equals(id,candidate,StringComparison.OrdinalIgnoreCase))return true;
+            return false;
+        }
+        public static KeyboardInfo[] Snapshot(){return SnapshotCore(null);}
+        static KeyboardInfo[] SnapshotCore(string[] selected)
         {
             Guid g=KeyboardClass;IntPtr set=SetupDiGetClassDevsW(ref g,null,IntPtr.Zero,DIGCF_PRESENT);
             if(set==new IntPtr(-1))throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -180,7 +188,7 @@ namespace KeySwitch22
                         throw new Win32Exception(err);
                     }
                     if(d.ClassGuid!=KeyboardClass)continue;
-                    string id=Id(d.DevInst);if(String.IsNullOrEmpty(id))continue;
+                    string id=Id(d.DevInst);if(!SelectedInstance(id,selected))continue;
                     string name=Name(set,ref d,12);
                     if(String.IsNullOrEmpty(name))name=Name(set,ref d,0);
                     if(String.IsNullOrEmpty(name))name="Keyboard";
@@ -190,9 +198,17 @@ namespace KeySwitch22
             }
             finally{SetupDiDestroyDeviceInfoList(set);}
         }
+        // Use the same present-only inventory and ancestry checks, but skip metadata
+        // for unrelated keyboards. Exact IDs only; no VID/PID guessing or stale cache.
+        public static Task<KeyboardInfo[]> SnapshotSelectedAsync(string[] ids) {
+            if(ids==null||ids.Length==0||ids.Length>2)throw new ArgumentException("Invalid selected keyboard IDs.");
+            var selected=(string[])ids.Clone();
+            foreach(string id in selected)if(String.IsNullOrWhiteSpace(id))throw new ArgumentException("Missing keyboard ID.");
+            return Task.Factory.StartNew<KeyboardInfo[]>(()=>SnapshotCore(selected),System.Threading.CancellationToken.None,TaskCreationOptions.None,TaskScheduler.Default);
+        }
         public static Task<KeyboardInfo[]> SnapshotAsync()
         {
-            return Task.Factory.StartNew<KeyboardInfo[]>(Snapshot);
+            return Task.Factory.StartNew<KeyboardInfo[]>(Snapshot,System.Threading.CancellationToken.None,TaskCreationOptions.None,TaskScheduler.Default);
         }
     }
 }

@@ -351,7 +351,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.1 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.2 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -405,7 +405,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.1 Beta' 627 26 125 26
+$ver=Label '4.0.2 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -550,6 +550,7 @@ function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyCon
 $script:shotHelper=$null
 $script:deviceWatch=$null
 $script:lastDeviceSerial=0
+$script:lastHardDeviceSerial=0
 $script:lastPowerSerial=0
 $script:lastShortcutWarning=''
 $script:lastAdvancedWarning=''
@@ -557,6 +558,7 @@ $script:shotActivationFailed=$false
 $script:shotWanted=-1
 $script:shotTask=$null
 $script:shotTaskId=''
+$script:shotRefresh=$false
 $script:shotCheckedId=''
 $script:shotLastChecked=0L
 $script:shotStarted=0L
@@ -593,7 +595,15 @@ namespace KeySwitch21 {
     [DllImport("user32.dll",SetLastError=true)]
     static extern bool UnregisterDeviceNotification(IntPtr registration);
     IntPtr usb,keyboard;
-    int serial,powerSerial;
+    int serial,powerSerial,hardSerial;
+    public int HardSerial {get{return hardSerial;}}
+    public static int DeviceChangeKind(int message,int code){
+      if(message==WM_POWERBROADCAST&&(code==4||code==7||code==0x12))return 2;
+      if(message!=WM_DEVICECHANGE)return 0;
+      if(code==0x8003||code==0x8004)return 2;
+      if(code==7||code==0x8000)return 1;
+      return 0;
+    }
     public int PowerSerial { get { return powerSerial; } }
     public int Serial { get { return serial; } }
     public bool Registered { get { return usb!=IntPtr.Zero||keyboard!=IntPtr.Zero; } }
@@ -610,9 +620,9 @@ namespace KeySwitch21 {
     protected override void WndProc(ref Message m) {
       if(m.Msg==WM_DEVICECHANGE||m.Msg==WM_POWERBROADCAST) {
         int p=m.WParam.ToInt32();
-        if((m.Msg==WM_DEVICECHANGE&&(p==7||p==0x8000||p==0x8003||p==0x8004))||
-           (m.Msg==WM_POWERBROADCAST&&(p==4||p==7||p==0x12))) {
-          unchecked { serial++; if(m.Msg==WM_POWERBROADCAST)powerSerial++; }
+        int kind=DeviceChangeKind(m.Msg,p);
+        if(kind!=0) {
+          unchecked { serial++;if(kind==2)hardSerial++;if(m.Msg==WM_POWERBROADCAST)powerSerial++; }
         }
       }
       base.WndProc(ref m);
@@ -926,9 +936,11 @@ namespace KeySwitch21 {
   // Lightweight no-focus screenshot feedback. Only shown after an explicit capture.
   public sealed class ScreenshotToast : Form {
     readonly Label mark,heading,detail;
-    readonly Button folder,close;
+    readonly Button folder,edit,close;
     readonly System.Windows.Forms.Timer timer;
     string output;
+    Bitmap editorImage;
+    bool opening;
     public ScreenshotToast(){
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;ClientSize=new Size(360,116);AutoScaleMode=AutoScaleMode.Dpi;
@@ -939,28 +951,48 @@ namespace KeySwitch21 {
       detail=new Label{Location=new Point(17,58),Size=new Size(326,27),AutoEllipsis=true,ForeColor=Color.FromArgb(221,220,218)};
       folder=new Button{Text="開啟資料夾",Location=new Point(17,86),Size=new Size(113,24),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(55,55,58),ForeColor=Color.White};
       folder.FlatAppearance.BorderSize=0;
+      edit=new Button{Text="在剪取工具中編輯",Location=new Point(17,86),Size=new Size(142,24),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(55,55,58),ForeColor=Color.White};
+      edit.FlatAppearance.BorderSize=0; edit.Click+=delegate{OpenEditor();};
+      folder.Location=new Point(167,86);
+      foreach(Control area in new Control[]{this,mark,heading,detail})area.Click+=delegate{OpenEditor();};
       close=new Button{Text="×",Location=new Point(320,4),Size=new Size(32,28),FlatStyle=FlatStyle.Flat,BackColor=BackColor,ForeColor=Color.White};
       close.FlatAppearance.BorderSize=0;
       close.Click+=delegate{Dismiss();};
       folder.Click+=delegate{try{if(!String.IsNullOrEmpty(output)){string dir=Path.GetDirectoryName(output);if(Directory.Exists(dir))Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+dir+"\"");}}catch{}Dismiss();};
-      Controls.AddRange(new Control[]{mark,heading,detail,folder,close});
+      Controls.AddRange(new Control[]{mark,heading,detail,edit,folder,close});
       timer=new System.Windows.Forms.Timer();timer.Tick+=delegate{Dismiss();};
     }
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;return p;}}
-    public void Dismiss(){timer.Stop();Hide();}
-    public void Present(bool ok,bool save,string path,string error){
+    void ClearEditor(){if(editorImage!=null){editorImage.Dispose();editorImage=null;}Cursor=Cursors.Default;mark.Cursor=heading.Cursor=detail.Cursor=Cursors.Default;}
+    public void Dismiss(){timer.Stop();Hide();ClearEditor();}
+    void OpenEditor(){
+      if(editorImage==null||opening)return;
+      opening=true;Bitmap snapshot=editorImage;editorImage=null;Dismiss();
+      HotkeyWindow.OpenCaptureEditor(snapshot,delegate(string error){
+        try{if(!IsDisposed&&IsHandleCreated)BeginInvoke(new Action(delegate{
+          opening=false;
+          if(!String.IsNullOrEmpty(error))HotkeyWindow.ShowDeviceFeedback("剪取工具","開啟編輯器未確認",error);
+        }));}catch{}
+      });
+    }
+    public void Present(bool ok,bool save,string path,string error,Bitmap image){
+      ClearEditor();
       mark.Text="LAYR  /  截圖";
       output=ok&&save?path:null;
+      if(ok&&image!=null){try{editorImage=(Bitmap)image.Clone();}catch{}}
+      bool canEdit=editorImage!=null;
+      Cursor=mark.Cursor=heading.Cursor=detail.Cursor=canEdit?Cursors.Hand:Cursors.Default;
       heading.Text=ok?(save?"截圖已儲存":"已複製到剪貼簿"):"截圖失敗";
-      detail.Text=ok?(save?(path??""):"可使用 Ctrl + V 貼上圖片"):(error??"");
-      bool canOpen=ok&&save;folder.Visible=canOpen;
-      heightAdjust(canOpen);
-      ShowAtCorner(ok?(save?5000:3000):7500);
+      detail.Text=ok?(canEdit?(save?"點通知開啟剪取工具；也可開啟存檔資料夾":"點通知開啟剪取工具，或按 Ctrl + V 貼上"):(save?(path??""):"可使用 Ctrl + V 貼上圖片")):(error??"");
+      bool canOpen=ok&&save;folder.Visible=canOpen;edit.Visible=canEdit;
+      folder.Location=new Point(canEdit?167:17,86);
+      heightAdjust(canOpen||canEdit);
+      ShowAtCorner(ok?8000:7500);
     }
     public int BottomOffset {get;set;}
     public void PresentStatus(string category,string title,string message){
-      mark.Text="LAYR  /  "+category;output=null;heading.Text=title;detail.Text=message;folder.Visible=false;
+      ClearEditor();mark.Text="LAYR  /  "+category;output=null;heading.Text=title;detail.Text=message;folder.Visible=false;edit.Visible=false;
       ClientSize=new Size(360,98);ShowAtCorner(5000);
     }
     void ShowAtCorner(int duration){
@@ -970,7 +1002,7 @@ namespace KeySwitch21 {
       timer.Stop();timer.Interval=duration;timer.Start();
     }
     void heightAdjust(bool saved){ClientSize=new Size(360,saved?116:92);}
-    protected override void Dispose(bool disposing){if(disposing)timer.Dispose();base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){ClearEditor();timer.Dispose();}base.Dispose(disposing);}
   }
   public sealed class HotkeyWindow : NativeWindow, IDisposable {
     const int WM_HOTKEY=0x0312;
@@ -1455,6 +1487,63 @@ namespace KeySwitch21 {
       }
       snipTimer.Start();
     }
+    // Pass a WinRT shared-file token, never a URL/filePath supplied by a user or a remote location.
+    // Clipboard captures remain in memory unless the user explicitly clicks Edit.
+    public static string SnippingEditorUri(string token){
+      if(String.IsNullOrWhiteSpace(token)||token.Length>2048)throw new ArgumentException("無效的剪取工具共用權杖。");
+      return "ms-screensketch:edit?source=LAYR&isTemporary=true&sharedAccessToken="+Uri.EscapeDataString(token);
+    }
+    public static bool IsEditorCacheFile(string name){
+      return !String.IsNullOrEmpty(name)&&System.Text.RegularExpressions.Regex.IsMatch(name,@"^LAYR-Editor-[0-9a-f]{32}\.png$",System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    }
+    static string SaveEditorImage(Bitmap image){
+      string parent=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+      if(String.IsNullOrEmpty(parent))throw new IOException("找不到本機使用者暫存位置。");
+      parent=ValidateCustomCaptureFolder(parent);
+      string folder=Path.Combine(parent,"LAYR-EditorCache");
+      Directory.CreateDirectory(folder);
+      folder=ValidateCustomCaptureFolder(folder);
+      foreach(string path in Directory.GetFiles(folder,"LAYR-Editor-*.png")){
+        try{if(IsEditorCacheFile(Path.GetFileName(path))&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)==0&&File.GetLastWriteTimeUtc(path)<DateTime.UtcNow.AddDays(-1))File.Delete(path);}catch{}
+      }
+      string output=Path.Combine(folder,"LAYR-Editor-"+Guid.NewGuid().ToString("N")+".png");
+      var stream=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+      try{using(stream)image.Save(stream,ImageFormat.Png);}
+      catch{try{File.Delete(output);}catch{}throw;}
+      return output;
+    }
+    static object AwaitWinRt(object operation,Type resultType){
+      var assembly=System.Reflection.Assembly.Load("System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+      Type extensions=assembly.GetType("System.WindowsRuntimeSystemExtensions",true);
+      foreach(var method in extensions.GetMethods()){
+        var args=method.GetParameters();
+        if(method.Name!="AsTask"||!method.IsGenericMethodDefinition||method.GetGenericArguments().Length!=1||args.Length!=1||args[0].ParameterType.Name!="IAsyncOperation`1")continue;
+        var task=(System.Threading.Tasks.Task)method.MakeGenericMethod(resultType).Invoke(null,new[]{operation});
+        if(!task.Wait(5000))throw new TimeoutException("剪取工具存取等待逾時。");
+        return task.GetType().GetProperty("Result").GetValue(task,null);
+      }
+      throw new InvalidOperationException("Windows 共用檔案元件不可用。");
+    }
+    internal static void OpenCaptureEditor(Bitmap image,Action<string> completed){
+      System.Threading.Tasks.Task.Factory.StartNew(delegate{
+        string path=null,token=null,error=null;
+        Type manager=null;
+        try{
+          path=SaveEditorImage(image);
+          Type storage=Type.GetType("Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime",true);
+          object operation=storage.GetMethod("GetFileFromPathAsync",new[]{typeof(string)}).Invoke(null,new object[]{path});
+          object file=AwaitWinRt(operation,storage);
+          manager=Type.GetType("Windows.ApplicationModel.DataTransfer.SharedStorageAccessManager, Windows.ApplicationModel.DataTransfer, ContentType=WindowsRuntime",true);
+          token=(string)manager.GetMethod("AddFile",new[]{storage}).Invoke(null,new[]{file});
+          var info=new ProcessStartInfo(SnippingEditorUri(token)){UseShellExecute=true};
+          Process.Start(info);
+        }catch(Exception e){
+          error="無法開啟原生剪取工具："+e.GetBaseException().Message+"；原本的剪貼簿或 PNG 仍保留。";
+          if(manager!=null&&!String.IsNullOrEmpty(token)){try{manager.GetMethod("RemoveFile",new[]{typeof(string)}).Invoke(null,new object[]{token});}catch{}}
+          if(path!=null){try{File.Delete(path);}catch{}}
+        }finally{image.Dispose();if(completed!=null)completed(error);}
+      },System.Threading.CancellationToken.None,System.Threading.Tasks.TaskCreationOptions.None,System.Threading.Tasks.TaskScheduler.Default);
+    }
     static ScreenshotToast feedback, keyboardFeedback;
     [DllImport("dwmapi.dll")] static extern int DwmFlush();
     static void HideCaptureFeedback(){
@@ -1462,11 +1551,11 @@ namespace KeySwitch21 {
     }
     public static bool CaptureNoticesEnabled=true;
     public static bool ShouldNotify(bool success,bool enabled){return !success||enabled;}
-    static void ShowCaptureFeedback(bool ok,bool save){
+    static void ShowCaptureFeedback(bool ok,bool save,Bitmap image){
       if(!ShouldNotify(ok,CaptureNoticesEnabled))return;
       try{
         if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
-        feedback.Present(ok,save,LastSavedPath,LastCaptureError);
+        feedback.Present(ok,save,LastSavedPath,LastCaptureError,image);
       }catch{} // Notification failure must never turn a successful capture into an error.
     }
     public static bool ShowDeviceFeedback(string category,string title,string message){
@@ -1514,11 +1603,11 @@ namespace KeySwitch21 {
         // Only a user-triggered action captures the screen. No network transfer.
         string path=save?SaveConfiguredPng(image):DeliverCapture(image,false,null);
         if(save)LastSavedPath=path;
-        ShowCaptureFeedback(true,save);
+        ShowCaptureFeedback(true,save,image);
         return true;
       } catch(Exception e) {
         LastCaptureError=e.Message;
-        ShowCaptureFeedback(false,save);
+        ShowCaptureFeedback(false,save,null);
         return false;
       } finally {
         if(image!=null)image.Dispose();
@@ -1691,7 +1780,7 @@ function Update-Shot([switch]$Force){
     }
     if($script:shortcutEditing){return}
     # Do not re-arm on a device/power notification before the main timer invalidates its scans.
-    if(($script:cfg.AutoProfile -or $script:cfg.ShotOnlyUSB) -and $script:deviceWatch -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial){
+    if($script:deviceWatch -and (($script:cfg.AutoProfile -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial) -or ($script:cfg.ShotOnlyUSB -and $script:deviceWatch.HardSerial -ne $script:lastHardDeviceSerial))){
       Invalidate-ShotProof
       if($script:shotWanted -ne -1){$script:shotHelper.Stop();$script:shotWanted=-1}
       return
@@ -1720,7 +1809,8 @@ function Update-Shot([switch]$Force){
       $now=[Diagnostics.Stopwatch]::GetTimestamp()
       if($script:shotTask -and $script:shotTask.IsCompleted){
         $task=$script:shotTask;$script:shotTask=$null
-        if($script:shotTaskId -eq $id -and (Observation-AgeMs $script:shotStarted $now) -le 2500){
+        if($task.IsFaulted){Log "Selected keyboard scan failed: $($task.Exception.GetBaseException().Message)"}
+        if($task.Status -eq [Threading.Tasks.TaskStatus]::RanToCompletion -and $script:shotTaskId -eq $id -and (Observation-AgeMs $script:shotStarted $now) -le 2500){
           $found=@($task.Result | Where-Object {$_.InstanceId -eq $id -and $_.Kind -in @('USB','Bluetooth') -and $_.Connected})
           $script:shotConnected=$found.Count -eq 1
           $script:shotBluetoothContainer=[Guid]::Empty
@@ -1729,9 +1819,9 @@ function Update-Shot([switch]$Force){
         }else{$script:shotConnected=$false;$script:shotLastChecked=0L}
       }
       $age=Observation-AgeMs $script:shotLastChecked $now
-      if((Safe-Id $id) -and !$script:shotTask -and ($age -ge 1200 -or $script:shotCheckedId -ne $id)){
-        $script:shotTaskId=$id;$script:shotStarted=$now
-        $script:shotTask=[KeySwitch22.DeviceProbe]::SnapshotAsync()
+      if((Safe-Id $id) -and !$script:shotTask -and ($script:shotRefresh -or $age -ge 1200 -or $script:shotCheckedId -ne $id)){
+        $script:shotTaskId=$id;$script:shotStarted=$now;$script:shotRefresh=$false
+        $script:shotTask=[KeySwitch22.DeviceProbe]::SnapshotSelectedAsync([string[]]@($id))
       }
       if($script:shotBluetoothContainer -ne [Guid]::Empty -and ![KeySwitch22.DeviceProbe]::BluetoothConnected($script:shotBluetoothContainer)){$script:shotConnected=$false}
       if(!(Safe-Id $id) -or !$script:shotConnected -or $age -gt 2500){$requested=$false;$waiting=$true}
@@ -2858,7 +2948,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.1 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.2 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2905,7 +2995,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.1 Beta'
+    'LAYR 4.0.2 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -2995,7 +3085,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.1'){
+    if($latest -gt [version]'4.0.2'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3253,14 +3343,22 @@ $timer.Add_Tick({
   }
   if($script:deviceWatch -and $script:deviceWatch.Serial -ne $script:lastDeviceSerial){
     $script:lastDeviceSerial=$script:deviceWatch.Serial
+    $hard=($script:deviceWatch.HardSerial -ne $script:lastHardDeviceSerial)
+    $script:lastHardDeviceSerial=$script:deviceWatch.HardSerial
     Invalidate-ProfileRoute;$pDevice.Items.Clear();$script:profileDeviceChecked=[DateTime]::MinValue
     if($script:cfg.AutoProfile -and $script:shotHelper){$script:shotHelper.Stop();$script:shotWanted=-1}
-    if($script:btAvailable){Invalidate-Bluetooth}
+    if($script:btAvailable){if($hard){Invalidate-Bluetooth}else{$script:btNext=0L}}
     if($script:cfg.ShotOnlyUSB){
-      Invalidate-ShotProof
-      if($script:shotHelper){$script:shotHelper.Stop();$script:shotWanted=-1}
+      if($hard -or $script:cfg.AutoProfile){
+        Invalidate-ShotProof
+        if($script:shotHelper){$script:shotHelper.Stop();$script:shotWanted=-1}
+      }else{
+        # Refresh the selected keyboard without treating generic USB arrivals as disconnects.
+        $script:shotRefresh=$true
+        if(!$script:shotConnected){$script:shotTaskId=''}
+      }
     }
-    if($script:filter){$script:filter.NotifyDeviceChange()}
+    if($script:filter){if($hard){$script:filter.NotifyDeviceChange()}else{$script:filter.NotifyTopologyChange()}}
   }
   Show-FilterNotice
   if(!$script:filter){return}
