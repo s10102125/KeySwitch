@@ -26,7 +26,7 @@ $destDll=Join-Path $dir 'interception.dll'
 $temp=$null;$driverLock=$null;$driverHeld=$false
 try{
   # Never change memory integrity, Secure Boot, test signing, or antivirus.
-  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 LAYR 3.8.4。'}
+  if(!(Test-Path -LiteralPath $dir)){throw '請先安裝 LAYR 3.8.5。'}
   if((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw '不安全的安裝目錄。'}
   $driverLock=New-Object System.Threading.Mutex($false,'Global\KeySwitch.UI.v1')
   try{$driverHeld=$driverLock.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$driverHeld=$true}

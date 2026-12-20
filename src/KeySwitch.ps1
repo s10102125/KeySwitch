@@ -306,13 +306,40 @@ $script:exitWatch=$null
 $script:filterRecoveryFailed=$false
 $script:busy=$false
 $script:presentCount=0
+# Keep the original fixed control geometry, but allow every window to scroll and
+# fit within the current monitor's usable area, including negative monitor coordinates.
+function Get-FittedBounds([Drawing.Rectangle]$bounds,[Drawing.Rectangle]$work){
+  if($work.Width -le 0 -or $work.Height -le 0){return $bounds}
+  $w=[Math]::Min($bounds.Width,$work.Width);$h=[Math]::Min($bounds.Height,$work.Height)
+  $x=[Math]::Max($work.Left,[Math]::Min($bounds.X,$work.Right-$w))
+  $y=[Math]::Max($work.Top,[Math]::Min($bounds.Y,$work.Bottom-$h))
+  return [Drawing.Rectangle]::new($x,$y,$w,$h)
+}
+function Fit-VisibleWindow($window){
+  if(!$window.Visible -or $window.WindowState -ne 'Normal'){return}
+  try{
+    $work=[Windows.Forms.Screen]::FromControl($window).WorkingArea
+    $fit=Get-FittedBounds $window.Bounds $work
+    if(!$fit.Equals($window.Bounds)){$window.Bounds=$fit}
+  }catch{} # Window-management failure must not interfere with input recovery.
+}
+function Enable-WindowFit($window){
+  $window.AutoScroll=$true;$window.MinimumSize=[Drawing.Size]::Empty
+  $window.FormBorderStyle='Sizable';$window.MaximizeBox=$false
+  $window.Add_Shown({param($sender,$e) Fit-VisibleWindow $sender})
+  $window.Add_Activated({param($sender,$e) Fit-VisibleWindow $sender})
+}
+function Name-Control($control,[string]$zh,[string]$en){
+  $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
+}
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.4 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.5 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
 $f.Font=New-Object Drawing.Font('Microsoft JhengHei UI',10)
 $f.AutoScaleMode=[Windows.Forms.AutoScaleMode]::Dpi
+Enable-WindowFit $f
 $dark=$false
 try{$dark=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0}catch{}
 if($script:cfg.Theme -eq 'Dark'){$dark=$true}elseif($script:cfg.Theme -eq 'Light'){$dark=$false}
@@ -323,6 +350,12 @@ $surface=if($dark){[Drawing.Color]::FromArgb(41,41,43)}else{[Drawing.Color]::Whi
 $line=if($dark){[Drawing.Color]::FromArgb(65,65,67)}else{[Drawing.Color]::FromArgb(220,219,216)}
 $primary=if($dark){[Drawing.Color]::FromArgb(242,241,239)}else{[Drawing.Color]::FromArgb(29,29,31)}
 $primaryText=if($dark){[Drawing.Color]::FromArgb(25,25,26)}else{[Drawing.Color]::White}
+$highContrast=[Windows.Forms.SystemInformation]::HighContrast
+if($highContrast){
+  $baseColor=[Drawing.SystemColors]::Control;$ink=[Drawing.SystemColors]::ControlText;$muted=$ink
+  $surface=[Drawing.SystemColors]::Window;$line=[Drawing.SystemColors]::WindowText
+  $primary=[Drawing.SystemColors]::Highlight;$primaryText=[Drawing.SystemColors]::HighlightText
+}
 $f.BackColor=$baseColor;$f.ForeColor=$ink
 function Label($t,$x,$y,$w,$h){
   $c=New-Object Windows.Forms.Label
@@ -354,10 +387,10 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.4 Beta' 627 26 125 26
+$ver=Label '3.8.5 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
-$status.ForeColor=if($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
+$status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
 $scanProgress=New-Object Windows.Forms.ProgressBar
 $scanProgress.Location=New-Object Drawing.Point(24,139)
 $scanProgress.Size=New-Object Drawing.Size(732,6)
@@ -385,11 +418,20 @@ $bShot=Button '快捷鍵管理' 350 447 128 42
 $bFn=Button '功能列設定' 488 447 128 42
 $bHide=Button '縮小至系統匣' 626 447 130 42
 Style-Button $bArm $true
-$bStop.ForeColor=if($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
+$bStop.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
 $bStudio=Button '鍵盤工作室 / Keyboard Studio' 24 500 544 36
 $bGuide=Button '首次使用引導' 578 500 178 36
 $footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證' 24 550 732 24
 $footer.ForeColor=$muted
+Name-Control $in '內建鍵盤裝置' 'Internal keyboard device'
+Name-Control $ex '外接鍵盤裝置' 'External keyboard device'
+Name-Control $test '外接鍵盤輸入測試（不記錄）' 'External keyboard typing test (not recorded)'
+Name-Control $status '鍵盤切換狀態' 'Keyboard switching status'
+Name-Control $scanProgress '裝置掃描進度' 'Device scan progress'
+$bStop.AccessibleDescription='解除內建鍵盤屏蔽並暫停。系統匣也有緊急恢復。'
+$i=0;foreach($ctl in @($bBase,$in,$bScan,$ex,$test,$startup,$bStop,$bStudio,$bGuide,$bShot,$bFn,$bArm,$bHide)){$ctl.TabIndex=$i;$i++}
+# No default button is permitted to arm a filter by pressing Enter in another field.
+$f.AcceptButton=$null
 
 $tip=New-Object Windows.Forms.NotifyIcon
 if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='LAYR 鍵盤管理';$tip.Visible=$true
@@ -410,7 +452,7 @@ $mRestore=$menu.Items.Add('安全還原設定備份…')
 $mExit=$menu.Items.Add('恢復並離開')
 $tip.ContextMenuStrip=$menu
 function State([string]$s){$status.Text=$s;Log $s}
-function Show-Window{$f.Show();$f.WindowState='Normal';$f.Activate()}
+function Show-Window{$f.Show();$f.WindowState='Normal';Fit-VisibleWindow $f;$f.Activate()}
 function Populate($box,$devices,$selected){
   $box.Items.Clear();$box.DisplayMember='Display'
   foreach($d in @($devices)){
@@ -574,7 +616,21 @@ namespace KeySwitch21 {
     public uint CapturedModifiers {get;private set;}
     public bool MediaCommand {get;private set;}
     public bool ProbeOnly {get;set;}
-    public CaptureBox(){ReadOnly=true;ShortcutsEnabled=false;Text="點一下，再按組合鍵";}
+    public CaptureBox(){ReadOnly=true;ShortcutsEnabled=false;Text="點一下，再按組合鍵";AccessibleDescription="Tab moves forward; Shift+Tab moves backward. Other keys are inspected only while focused.";}
+    // Tab is not a supported programmable shortcut in LAYR; never trap keyboard navigation.
+    public static int NavigationDirection(Keys data){
+      if(data==Keys.Tab)return 1;
+      if(data==(Keys.Tab|Keys.Shift))return -1;
+      return 0;
+    }
+    bool Navigate(Keys data){
+      int dir=NavigationDirection(data);
+      if(dir==0)return false;
+      Form form=FindForm();
+      if(form!=null)form.SelectNextControl(this,dir>0,true,true,true);
+      else if(Parent!=null)Parent.SelectNextControl(this,dir>0,true,true,true);
+      return true;
+    }
     public void SetCapture(uint key,uint modifiers) {
       CapturedKey=key;CapturedModifiers=modifiers;MediaCommand=false;
       Text=key==0?"點一下，再按組合鍵":HotkeyWindow.Describe(key,modifiers);
@@ -590,10 +646,15 @@ namespace KeySwitch21 {
       return true;
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys data) {
-      return Focused?Detect(data):base.ProcessCmdKey(ref msg,data);
+      if(Focused){if(Navigate(data))return true;return Detect(data);}
+      return base.ProcessCmdKey(ref msg,data);
+    }
+    protected override bool ProcessDialogKey(Keys data){
+      if(Focused && Navigate(data))return true;
+      return base.ProcessDialogKey(data);
     }
     protected override void OnKeyDown(KeyEventArgs e) {
-      if(Focused){Detect(e.KeyData);e.Handled=true;e.SuppressKeyPress=true;return;}
+      if(Focused){if(!Navigate(e.KeyData))Detect(e.KeyData);e.Handled=true;e.SuppressKeyPress=true;return;}
       base.OnKeyDown(e);
     }
     protected override void WndProc(ref Message m) {
@@ -1454,7 +1515,8 @@ $shotForm.ClientSize=New-Object Drawing.Size(700,510)
 $shotForm.FormBorderStyle='FixedDialog'
 $shotForm.MaximizeBox=$false;$shotForm.MinimizeBox=$false
 $shotForm.StartPosition='CenterParent'
-$shotForm.Font=$f.Font;$shotForm.BackColor=$f.BackColor;$shotForm.ForeColor=$f.ForeColor
+$shotForm.Font=$f.Font;$shotForm.BackColor=$f.BackColor;$shotForm.ForeColor=$f.ForeColor;$shotForm.AutoScaleMode='Dpi'
+Enable-WindowFit $shotForm
 function ShotLabel($text,$x,$y,$w,$h){
   $ctl=New-Object Windows.Forms.Label
   $ctl.Text=$text;$ctl.Location=New-Object Drawing.Point($x,$y);$ctl.Size=New-Object Drawing.Size($w,$h);$shotForm.Controls.Add($ctl);return $ctl
@@ -1492,6 +1554,11 @@ Style-Button $shotApply $true
 $shotClose=ShotButton '取消／關閉' 531 462 145 34
 $shotTest=ShotButton '測試截圖' 181 462 110 34
 $shotSave=ShotButton '測試儲存' 303 462 110 34
+Name-Control $shotCapture '辨識按鍵或組合鍵，Tab 離開' 'Capture shortcut; Tab to leave'
+Name-Control $shotAction '快捷鍵動作' 'Shortcut action'
+Name-Control $shotList '已設定快捷鍵' 'Configured shortcuts'
+Name-Control $shotStatus '快捷鍵狀態' 'Shortcut status'
+$shotForm.CancelButton=$shotClose
 $script:editableRules=@()
 function Get-ShortcutRules($source){
   $result=New-Object 'System.Collections.Generic.List[KeySwitch21.ShortcutRule]'
@@ -1736,6 +1803,7 @@ $fnForm.ClientSize=New-Object Drawing.Size(730,550)
 $fnForm.FormBorderStyle='FixedDialog';$fnForm.MaximizeBox=$false;$fnForm.MinimizeBox=$false
 $fnForm.StartPosition='CenterParent';$fnForm.AutoScaleMode='Dpi'
 $fnForm.Font=$f.Font;$fnForm.BackColor=$baseColor;$fnForm.ForeColor=$ink
+Enable-WindowFit $fnForm
 function FnLabel($text,$x,$y,$w,$h){
   $ctl=New-Object Windows.Forms.Label
   $ctl.Text=$text;$ctl.Location=New-Object Drawing.Point($x,$y);$ctl.Size=New-Object Drawing.Size($w,$h);$fnForm.Controls.Add($ctl);return $ctl
@@ -1753,6 +1821,7 @@ $fnList.View='Details';$fnList.FullRowSelect=$true;$fnList.MultiSelect=$false;$f
 $fnList.BackColor=$surface;$fnList.ForeColor=$ink
 [void]$fnList.Columns.Add('單按 F 鍵',113);[void]$fnList.Columns.Add('執行功能',273);[void]$fnList.Columns.Add('Fn 組合送出原 F 鍵',275)
 $fnForm.Controls.Add($fnList)
+Name-Control $fnList '功能列規則' 'Function row rules'
 $null=FnLabel '① 單按 F1–F12' 24 279 210 25
 $null=FnLabel '② 按 Fn + 同一個 F 鍵' 254 279 238 25
 $null=FnLabel '③ 選擇執行動作' 498 279 210 25
@@ -1783,6 +1852,11 @@ $fnStatus=FnLabel '辨識時暫停重映射，請確認兩欄為不同按鍵。�
 $fnApply=FnButton '儲存並套用' 24 509 165 33
 Style-Button $fnApply $true
 $fnCancel=FnButton '取消／關閉' 541 509 165 33
+Name-Control $fnPlain '單按 F 鍵辨識，Tab 離開' 'Plain F-key capture; Tab to leave'
+Name-Control $fnReturn 'Fn 組合鍵辨識，Tab 離開' 'Fn combination capture; Tab to leave'
+Name-Control $fnAction '功能列動作' 'Function-row action'
+Name-Control $fnStatus '功能列狀態' 'Function-row status'
+$fnForm.CancelButton=$fnCancel
 $script:editFn=@()
 function Get-FunctionRows($source){
   $result=New-Object 'System.Collections.Generic.List[KeySwitch21.FunctionRowRule]'
@@ -1953,6 +2027,7 @@ $studio=New-Object Windows.Forms.Form
 $studio.Text='LAYR | Keyboard Studio'
 $studio.ClientSize=New-Object Drawing.Size(880,650);$studio.MinimumSize=New-Object Drawing.Size(896,688)
 $studio.StartPosition='CenterScreen';$studio.Font=$f.Font;$studio.BackColor=$baseColor;$studio.ForeColor=$ink;$studio.AutoScaleMode='Dpi';$studio.FormBorderStyle='FixedDialog';$studio.MaximizeBox=$false;$studio.MinimizeBox=$false
+Enable-WindowFit $studio
 $tabs=New-Object Windows.Forms.TabControl;$tabs.Location=New-Object Drawing.Point(12,12);$tabs.Size=New-Object Drawing.Size(856,592);$studio.Controls.Add($tabs)
 function Studio-Tab($txt){
   $p=New-Object Windows.Forms.TabPage;$p.Text=$txt;$p.BackColor=$baseColor;$p.ForeColor=$ink;[void]$tabs.TabPages.Add($p);$p
@@ -1989,10 +2064,33 @@ $settingsTab=Studio-Tab (L '設定與診斷' 'Settings')
 $studioStatus=Studio-Label $studio '' 18 612 694 32
 $studioClose=Studio-Button $studio (L '完成' 'Done') 734 611 132 32
 $studioClose.Add_Click({$studio.Close()})
+$studio.CancelButton=$studioClose
+Name-Control $tabs '鍵盤工作室分頁' 'Keyboard Studio tabs'
+Name-Control $studioStatus '工作室狀態' 'Studio status'
 $visualTitle=Studio-Label $visualTab (L '點選按鍵，設定你想執行的功能' 'Select a key and choose an action') 18 14 806 30
 $visualTitle.Font=New-Object Drawing.Font('Microsoft JhengHei UI',15,[Drawing.FontStyle]::Bold)
-$null=Studio-Label $visualTab (L '已設定的按鍵會顯示深色／淺色反白。按鍵辨識欄僅在獲得焦點時讀取。' 'Configured keys are highlighted. The capture field reads keys only while focused.') 18 48 808 23
-$script:keyButtons=@{}
+$null=Studio-Label $visualTab (L '反白為已設定按鍵。方向鍵移動鍵盤焦點，Enter 選取；Tab 離開辨識欄。' 'Highlighted keys are configured. Arrows navigate, Enter selects, Tab leaves capture.') 18 48 808 23
+$script:keyButtons=@{};$script:visualKeyGrid=@{}
+function Set-VisualGridTabStop($button){
+  foreach($key in $script:visualKeyGrid.Values){$key.TabStop=($key -eq $button)}
+}
+function Get-AdjacentVisualKey($button,[Windows.Forms.Keys]$direction){
+  if(!($button.Name -match '^visualKey_(\d+)_(\d+)$')){return $button}
+  $row=[int]$Matches[1];$col=[int]$Matches[2]
+  switch($direction.ToString()){
+    'Left' {$col--}
+    'Right' {$col++}
+    'Up' {$row--}
+    'Down' {$row++}
+    default {return $button}
+  }
+  # Rows can have different lengths, so clamp vertical moves to their last key.
+  if($direction -in @([Windows.Forms.Keys]::Up,[Windows.Forms.Keys]::Down)){
+    while($col -gt 0 -and !$script:visualKeyGrid.ContainsKey("$row,$col")){$col--}
+  }
+  if($script:visualKeyGrid.ContainsKey("$row,$col")){return $script:visualKeyGrid["$row,$col"]}
+  return $button
+}
 $layout=@(
   @('Esc:27','F1:112','F2:113','F3:114','F4:115','F5:116','F6:117','F7:118','F8:119','F9:120','F10:121','F11:122','F12:123','PrtSc:44','Ins:45'),
   @('~:192','1:49','2:50','3:51','4:52','5:53','6:54','7:55','8:56','9:57','0:48','-:189','=:187','Bksp:8','Del:46'),
@@ -2006,6 +2104,19 @@ for($row=0;$row -lt $layout.Count;$row++){
     $part=$layout[$row][$col].Split(':');$key=[uint32]$part[1]
     $btn=Studio-Button $visualTab $part[0] (18+$col*54) (78+$row*38) 50 34
     $btn.Tag=$key;$script:keyButtons[[int]$key]=$btn
+    $btn.Name="visualKey_${row}_${col}";$script:visualKeyGrid["$row,$col"]=$btn
+    $btn.TabStop=($row -eq 0 -and $col -eq 0)
+    Name-Control $btn ('按鍵 '+$part[0]) ('Key '+$part[0])
+    $btn.AccessibleDescription=(L '方向鍵移動，Enter 或空白鍵選取，Tab 離開。' 'Arrows move; Enter or Space selects; Tab leaves.')
+    $btn.Add_Enter({param($sender,$e) Set-VisualGridTabStop $sender})
+    $btn.Add_PreviewKeyDown({param($sender,$e) if($e.KeyCode.ToString() -in @('Left','Right','Up','Down')){$e.IsInputKey=$true}})
+    $btn.Add_KeyDown({
+      param($sender,$e)
+      if($e.KeyCode.ToString() -in @('Left','Right','Up','Down')){
+        $next=Get-AdjacentVisualKey $sender $e.KeyCode
+        Set-VisualGridTabStop $next;[void]$next.Focus();$e.Handled=$true;$e.SuppressKeyPress=$true
+      }
+    })
     $btn.Add_Click({
       param($sender,$eventArgs)
       $key=[uint32]$sender.Tag
@@ -2031,6 +2142,9 @@ $vRemove=Studio-Button $visualTab (L '移除選取規則' 'Remove selected') 18 
 $vEnabled=Studio-Check $visualTab (L '啟用一般快捷鍵' 'Enable ordinary shortcuts') 206 512 260
 $vFn=Studio-Button $visualTab (L 'Fn 反轉設定' 'Fn calibration') 646 512 180 32
 $vPair=Studio-Button $visualTab (L 'Ins 截圖組合' 'Ins capture pair') 474 512 164 32
+Name-Control $vCapture '快捷鍵辨識，Tab 離開' 'Shortcut capture; Tab to leave'
+Name-Control $vActions '要執行的動作' 'Action to perform'
+Name-Control $vList '一般快捷鍵列表' 'Ordinary shortcut list' 
 function Refresh-Visual{
   $vList.Items.Clear()
   $rules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
@@ -2038,6 +2152,7 @@ function Refresh-Visual{
   foreach($key in @($script:keyButtons.Keys)){
     $button=$script:keyButtons[$key];$configured=@($rules | Where-Object {$_.Key -eq $key}).Count -gt 0
     Style-Button $button $configured
+    $button.AccessibleDescription=if($configured){(L '已設定快捷鍵；方向鍵移動，Enter 選取。' 'Configured shortcut; arrows move, Enter selects.')}else{(L '尚未設定；方向鍵移動，Enter 選取。' 'Not configured; arrows move, Enter selects.')}
   }
   $vEnabled.Checked=[bool]$script:cfg.ShortcutsEnabled
 }
@@ -2045,7 +2160,10 @@ $vCapture.Add_TextChanged({
   if(!$script:shotHelper){return}
   $k=[int]$vCapture.CapturedKey
   if($k -gt 0){$studioStatus.Text=(L '目前按鍵：' 'Detected: ')+$vCapture.Text}
-  if($script:keyButtons.ContainsKey($k)){$script:keyButtons[$k].BackColor=[Drawing.Color]::FromArgb(91,141,121);$script:keyButtons[$k].ForeColor=[Drawing.Color]::White}
+  if($script:keyButtons.ContainsKey($k)){
+    $script:keyButtons[$k].BackColor=if($highContrast){[Drawing.SystemColors]::Highlight}else{[Drawing.Color]::FromArgb(91,141,121)}
+    $script:keyButtons[$k].ForeColor=if($highContrast){[Drawing.SystemColors]::HighlightText}else{[Drawing.Color]::White}
+  }
 })
 function Validate-ProfileRules($normal,$fnrows,$advanced){
   $issue=[KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]@($normal));if($issue){throw $issue}
@@ -2187,6 +2305,9 @@ $pScan=Studio-Button $profileTab (L '掃描已連線鍵盤' 'Scan connected keyb
 $pDeviceStatus=Studio-Label $profileTab (L '選擇已連線 USB／藍牙裝置，再綁定至設定檔。' 'Select a connected USB/Bluetooth device to bind.') 18 263 808 24
 $null=Studio-Label $profileTab (L '新設定檔名稱' 'New profile name') 18 290 800 23
 $pName=Studio-Text $profileTab 18 318 405 30
+Name-Control $pList '鍵盤設定檔列表' 'Keyboard profile list'
+Name-Control $pDevice '要綁定的外接鍵盤' 'External keyboard to bind'
+Name-Control $pName '新設定檔名稱' 'New profile name'
 $pNew=Studio-Button $profileTab (L '新增空白' 'New blank') 435 316 185 34
 $pClone=Studio-Button $profileTab (L '複製目前' 'Clone active') 632 316 194 34
 $pUse=Studio-Button $profileTab (L '切換選取' 'Activate') 18 364 185 34
@@ -2362,6 +2483,12 @@ $aEdit=Studio-Button $advancedTab (L '更新選取' 'Update selected') 180 472 1
 $aDel=Studio-Button $advancedTab (L '移除選取' 'Remove selected') 357 472 165 32
 $aEnabled=Studio-Check $advancedTab (L '啟用進階快捷鍵' 'Enable advanced shortcuts') 18 515 300
 $aApply=Studio-Button $advancedTab (L '儲存並套用' 'Save and apply') 646 510 180 34
+Name-Control $aList '進階快捷鍵列表' 'Advanced shortcut list'
+Name-Control $aCapture '進階組合鍵辨識，Tab 離開' 'Advanced shortcut capture; Tab to leave'
+Name-Control $aGesture '進階觸發方式' 'Gesture'
+Name-Control $aAction '進階動作' 'Advanced action'
+Name-Control $aScope '限定前景應用程式' 'Foreground application scope'
+Name-Control $aPayload '進階動作參數' 'Action parameters' 
 Style-Button $aApply $true
 $script:editAdv=@()
 function Advanced-Name($id){foreach($name in $script:advActions.Keys){if($script:advActions[$name] -eq $id){return $name}};return $id}
@@ -2414,6 +2541,8 @@ $null=Studio-Label $testTab (L '點選下方欄位，按 Ins、Win + Ins 或其�
 $testCapture=Studio-Capture $testTab 18 117 650
 $testClear=Studio-Button $testTab (L '清除' 'Clear') 683 116 143 32
 $testOutput=Studio-Text $testTab 18 170 808 270 $true;$testOutput.ReadOnly=$true
+Name-Control $testCapture '按鍵測試，Tab 或 Shift+Tab 離開' 'Key test; Tab or Shift+Tab to leave'
+Name-Control $testOutput '按鍵測試結果' 'Key test result' 
 $null=Studio-Label $testTab (L 'Fn 若由鍵盤韌體處理，Windows 可能看不到；系統保留快捷鍵也可能直接被 Windows 接管。此功能不是全域按鍵紀錄器。' 'Firmware Fn and Windows-reserved shortcuts may not be visible. This is not a global key logger.') 18 454 808 72
 $testCapture.Add_TextChanged({
   if($script:shotHelper){
@@ -2439,9 +2568,12 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.4 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.5 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
+Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
+Name-Control $sTheme '主題' 'Theme'
+Name-Control $sLanguage '語言' 'Language'
 $sRefresh=Studio-Button $settingsTab (L '唯讀相容性掃描' 'Scan compatibility') 18 524 206 32
 $sCopy=Studio-Button $settingsTab (L '複製診斷' 'Copy report') 236 524 184 32
 $sExport=Studio-Button $settingsTab (L '匯出 TXT' 'Save report TXT') 432 524 184 32
@@ -2483,7 +2615,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 3.8.4 Beta'
+    'LAYR 3.8.5 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -2572,7 +2704,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.4'){
+    if($latest -gt [version]'3.8.5'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -2608,6 +2740,8 @@ function New-GettingStartedDialog{
   $gLater=Studio-Button $guide (L '稍後再設定' 'Set up later') 440 363 180 32
   $gCopy.Tag='Clipboard';$gSnip.Tag='Snip';$gStudio.Tag='Studio';$gHp.Tag='HP';$gLater.Tag='Later'
   foreach($button in @($gCopy,$gSnip,$gStudio,$gHp,$gLater)){$button.Add_Click({param($sender,$e) $owner=$sender.FindForm();$owner.Tag=$sender.Tag;$owner.Close()})}
+  $guide.AutoScaleMode='Dpi';Enable-WindowFit $guide
+  $guide.CancelButton=$gLater
   return $guide
 }
 function Open-GettingStarted{

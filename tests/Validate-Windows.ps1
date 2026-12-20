@@ -351,7 +351,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
     function State{}
     $studioTokens=$null;$studioErrors=$null
     $astStudio=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$studioTokens,[ref]$studioErrors)
-    foreach($name in @('Get-ShortcutRules','Get-FunctionRows','Action-Name','Observation-AgeMs')){
+    foreach($name in @('Get-ShortcutRules','Get-FunctionRows','Action-Name','Observation-AgeMs','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
       $definition=$astStudio.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
       . ([scriptblock]::Create($definition.Extent.Text))
     }
@@ -360,6 +360,24 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
     try{
       . ([scriptblock]::Create($section.Value))
       Refresh-Studio
+      if(!$studio.AutoScroll -or $studio.FormBorderStyle -ne 'Sizable' -or !$studio.MinimumSize.Equals([Drawing.Size]::Empty)){throw 'Studio window fitting not enabled'}
+      $work=[Drawing.Rectangle]::new(-1920,0,1280,680)
+      $oversize=[Drawing.Rectangle]::new(-2000,-40,1760,1100)
+      if(!(Get-FittedBounds $oversize $work).Equals($work)){throw 'Oversized window not clamped to negative monitor'}
+      $small=[Drawing.Rectangle]::new(-1800,30,800,600)
+      if(!(Get-FittedBounds $small $work).Equals($small)){throw 'Visible window needlessly changed'}
+      $offset=[Drawing.Rectangle]::new(-700,650,800,600)
+      if(!(Get-FittedBounds $offset $work).Equals([Drawing.Rectangle]::new(-1440,80,800,600))){throw 'Offscreen window position not clamped'}
+      $tab=[Windows.Forms.Keys]::Tab
+      if([KeySwitch21.CaptureBox]::NavigationDirection($tab) -ne 1 -or [KeySwitch21.CaptureBox]::NavigationDirection(($tab -bor [Windows.Forms.Keys]::Shift)) -ne -1 -or [KeySwitch21.CaptureBox]::NavigationDirection(($tab -bor [Windows.Forms.Keys]::Control)) -ne 0 -or [KeySwitch21.CaptureBox]::NavigationDirection([Windows.Forms.Keys]::Insert) -ne 0){throw 'Capture Tab navigation classification failed'}
+      if(@($script:visualKeyGrid.Values | Where-Object {$_.TabStop}).Count -ne 1){throw 'Visual keyboard initial tab stop count'}
+      $first=$script:visualKeyGrid['0,0'];$next=Get-AdjacentVisualKey $first ([Windows.Forms.Keys]::Right)
+      if($next.Name -ne 'visualKey_0_1'){throw 'Visual keyboard right navigation failed'}
+      $lower=Get-AdjacentVisualKey $script:visualKeyGrid['4,14'] ([Windows.Forms.Keys]::Down)
+      if($lower.Name -ne 'visualKey_5_10'){throw 'Visual keyboard shorter row navigation failed'}
+      Set-VisualGridTabStop $next
+      if(!$next.TabStop -or @($script:visualKeyGrid.Values | Where-Object {$_.TabStop}).Count -ne 1 -or !$testCapture.AccessibleName -or !$pList.AccessibleName){throw 'Visual keyboard focus or accessible labels missing'}
+      Write-Host 'Accessible focus navigation, visual keyboard roving tab stop and monitor work-area fitting passed (synthetic geometry/UI controls).'
       $preset=@(New-CapturePair @(Rule 45 0 'Mute';Rule 45 8 'Clipboard';Rule 114 2 'Calculator'))
       if($preset.Count -ne 3 -or @($preset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 0 -and $_.Action -eq 'Clipboard'}).Count -ne 1 -or @($preset | Where-Object {$_.Key -eq 45 -and $_.Modifiers -eq 8 -and $_.Action -eq 'Save'}).Count -ne 1 -or @($preset | Where-Object {$_.Key -eq 114 -and $_.Modifiers -eq 2 -and $_.Action -eq 'Calculator'}).Count -ne 1){throw 'Capture pair preset changed unrelated rules'}
       if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]$preset)){throw 'Capture preset invalid'}
@@ -456,6 +474,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if(!(Test-ProfileGate)){throw 'Manual profile gate incorrectly blocked'}
       $guide=New-GettingStartedDialog
       try{
+        if(!$guide.AutoScroll -or $guide.FormBorderStyle -ne 'Sizable'){throw 'Getting-started window fitting missing'}
         $actions=@($guide.Controls | Where-Object {$_.Tag} | ForEach-Object {$_.Tag})
         if($actions.Count -ne 5 -or 'Clipboard' -notin $actions -or 'Snip' -notin $actions -or 'HP' -notin $actions -or 'Later' -notin $actions){throw 'Getting-started options missing'}
       }finally{$guide.Dispose()}

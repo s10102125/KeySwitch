@@ -10,7 +10,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v3.8.4 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v3.8.5 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -60,12 +60,17 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 診斷可複製或存為 TXT；只含固定狀態、Windows build 及計數，不含名稱、完整 ID、路徑、原始日誌、快捷文字、截圖或巨集內容。不會自動上傳。分享前仍請審閱。
 - 問題回報、相容性回報及功能建議模板與 [使用支援](SUPPORT.md) 已提供；其他品牌先試用免驅動快捷鍵，不擴大屏蔽範圍。
 
+## 3.8.5 操作與顯示
+- 主畫面、快捷鍵設定、功能列設定、工作室和首次使用引導支援調整視窗大小、捲動、限制在目前螢幕工作區內；保留原本的控制項及安全操作。
+- 按鍵辨識欄以 Tab／Shift+Tab 前後切換焦點；視覺鍵盤可用方向鍵移動、Enter 或空白鍵選取，Tab 離開，並為核心欄位提供輔助功能名稱。純 Tab 不再於辨識欄捕捉。
+- 主畫面及共用控制項優先採用 Windows 高對比系統色。實際高 DPI、跨螢幕及朗讀程式可用性仍待實機驗證。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/KeySwitch/) · [GitHub Releases](https://github.com/s10102125/KeySwitch/releases)**
 
-- [LAYR Setup v3.8.4（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.8.4-beta/LAYR-Setup-v3.8.4-x64.exe) — 單一安裝程式。
-- [v3.8.4 ZIP 備用安裝包](downloads/LAYR-v3.8.4-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v3.8.5（Windows x64 EXE）](https://github.com/s10102125/KeySwitch/releases/download/v3.8.5-beta/LAYR-Setup-v3.8.5-x64.exe) — 單一安裝程式。
+- [v3.8.5 ZIP 備用安裝包](downloads/LAYR-v3.8.5-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/KeySwitch/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -174,6 +179,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 3.8.5 | 視窗捲動、工作區限制、鍵盤導覽和高對比改善 |
 | 3.8.4 | 唯讀相容性掃描、去識別 TXT 報告、公開問題回報流程 |
 | 3.8.3 | 安裝檔案回滾、未完成安裝安全閘、快捷鍵整組安全暫停 |
 | 3.8.2 | 安裝與執行互斥、連線證據時效、損壞設定安全提示 |
