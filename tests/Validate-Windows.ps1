@@ -343,7 +343,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
     $dir=[IO.Path]::GetTempPath();$fnPause=Join-Path $dir ('KeyRelay-test-'+[Guid]::NewGuid().ToString('N'))
     $baseColor=[Drawing.Color]::White;$surface=[Drawing.Color]::White;$ink=[Drawing.Color]::Black
     $script:shotHelper=$true;$script:probeReady=$false;$script:btAvailable=$false
-    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false;CaptureNotices=$true;ConnectionNotices=$true;OnboardingSeen=$true}
+    $script:cfg=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShotOnlyUSB=$false;ShotReceiver='';Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='en-US';AutoUpdate=$false;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=$true}
     $script:shortcutActions=[ordered]@{'Screenshot'='Clipboard';'Save PNG'='Save'}
     function Save-Config{if(Get-Command Store-ActiveProfile -ErrorAction SilentlyContinue){Store-ActiveProfile}}
     function Update-Shot{}
@@ -388,7 +388,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       $toast=New-Object KeySwitch21.ScreenshotToast
       try{if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}}finally{$toast.Dispose()}
       Write-Host 'Screenshot preset and non-activating toast controls verified.'
-      if($tabs.TabPages.Count -ne 5 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
+      if($tabs.TabPages.Count -ne 6 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
       # Search is literal; filtered list mutations target original identities, not row numbers.
       if(!(Test-RuleSearch 'Win + Insert Save PNG' 'win ins save') -or (Test-RuleSearch 'Win + Insert' '*')){throw 'Literal shortcut search failed'}
       $initialRules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
@@ -436,6 +436,43 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       Refresh-Studio
       if($vSearch.Text -or $aSearch.Text -or $vUndo.Enabled -or $aUndo.Enabled){throw 'Rule editor retained stale search/undo on reload'}
       Write-Host 'Filtered rule selection, deletion, editing, copy drafts and isolated one-step undo passed (mocked settings, no hotkeys/actions).'
+      # Templates are valid, disabled and never carry device authority.
+      foreach($kind in @('Capture','Snip','Media','Work')){
+        $template=New-TemplateProfile ('test '+$kind) $kind
+        $expected=@{Capture=2;Snip=2;Media=4;Work=3}[$kind]
+        if($template.ShortcutRules.Count -ne $expected -or $template.ShortcutsEnabled -or $template.AdvancedEnabled -or $template.FunctionRowsEnabled -or $template.DeviceId -or $template.ShotOnlyUSB -or $template.ShotReceiver){throw "Template unsafe or incomplete: $kind"}
+        if([KeySwitch21.HotkeyWindow]::ValidateRules([KeySwitch21.ShortcutRule[]]$template.ShortcutRules)){throw "Template has invalid rule: $kind"}
+        if($kind -eq 'Capture' -and ($template.ShortcutRules[0].Action -ne 'Clipboard' -or $template.ShortcutRules[1].Action -ne 'Save')){throw 'Capture template actions incorrect'}
+        if($kind -eq 'Snip' -and $template.ShortcutRules[0].Action -ne 'Snip'){throw 'Snip template action incorrect'}
+      }
+      $profilesBefore=@($script:cfg.Profiles);$activeBefore=$script:cfg.ActiveProfile;$rulesBefore=Normal-RuleSignature $script:cfg.ShortcutRules
+      try {
+        Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII
+        Add-TemplateProfile 'Capture' 'Capture template'
+        Add-TemplateProfile 'Capture' 'Capture template'
+        if($script:cfg.Profiles.Count -ne ($profilesBefore.Count+2) -or $script:cfg.ActiveProfile -ne $activeBefore -or (Normal-RuleSignature $script:cfg.ShortcutRules) -cne $rulesBefore -or !(Test-Path -LiteralPath $fnPause)){throw 'Template changed active rules or emergency state'}
+        if($script:cfg.Profiles[-1].Name -ne 'Capture template 2' -or $script:cfg.Profiles[-1].ShortcutsEnabled){throw 'Template collision or enable state regression'}
+        Refresh-Overview
+        if($oRules.Items.Count -ne 1 -or [string]$oRules.Items[0] -notmatch 'Paused'){throw 'Overview failed to show saved rules and pause flag'}
+      }finally{$script:cfg.Profiles=$profilesBefore;Remove-Item -LiteralPath $fnPause -ErrorAction SilentlyContinue;Refresh-Studio}
+      $overviewFixture=[pscustomobject]@{ShortcutRules=@((Rule 45 8 'Save'));FunctionRows=@([pscustomobject]@{Key=112;ReturnKey=173;Action='Mute'});AdvancedRules=@((AdvancedRuleTest 114 0 'Press' 'Text' 'PRIVATEPAYLOAD' 'notepad.exe'));ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false}
+      $overview=@(Get-SavedShortcutOverview $overviewFixture $false)
+      if($overview.Count -ne 3 -or ($overview -join ' ') -notmatch 'Win \+ Insert' -or ($overview -join ' ') -notmatch 'Fn' -or ($overview -join ' ') -match 'PRIVATEPAYLOAD'){throw 'Overview missing rule or exposed private payload'}
+      $oSearch.Text='no matching rule'
+      if($oRules.Items.Count -ne 0 -or $oCount.Text -ne '0 / 1'){throw 'Overview filtering incorrect'}
+      $oSearch.Clear()
+      # Save/reset preference through the real control logic with a mocked config store.
+      $captureTemp=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-location-'+[Guid]::NewGuid().ToString('N'))
+      [void](New-Item -ItemType Directory -Path $captureTemp)
+      try{
+        Set-CaptureFolder $captureTemp
+        if($script:cfg.CaptureFolder -ne $captureTemp -or [KeySwitch21.HotkeyWindow]::CustomCaptureFolder -ne $captureTemp -or $oFolder.Text -ne $captureTemp){throw 'Capture preference not applied'}
+        $rejected=$false;try{Set-CaptureFolder '..\wrong'}catch{$rejected=$true}
+        if(!$rejected -or $script:cfg.CaptureFolder -ne $captureTemp){throw 'Invalid capture preference overwrote current path'}
+        Set-CaptureFolder ''
+        if($script:cfg.CaptureFolder -or [KeySwitch21.HotkeyWindow]::CustomCaptureFolder){throw 'Capture reset failed'}
+      }finally{[KeySwitch21.HotkeyWindow]::CustomCaptureFolder='';Remove-Item -LiteralPath $captureTemp -Recurse -Force}
+      Write-Host 'Validated disabled templates, profile isolation, overview filtering/privacy and custom destination preferences.'
       $defaultId=$script:cfg.ActiveProfile
       $profileTest=New-Profile 'Work' $true;$script:cfg.Profiles=@($script:cfg.Profiles)+@($profileTest)
       Switch-Profile $profileTest.Id
@@ -463,7 +500,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       Write-Host 'Read-only diagnostic compatibility counts, unknown Bluetooth, stale reports, export control and privacy passed.'
 
       # Execute the same complete backup validator and key preview used by the actual Studio.
-      $fixture=[pscustomobject]@{Internal='ACPI\HPQ8001\old';External='USB\VID_1234&PID_5678\old';Startup=$true;Armed=$true;AutoProfile=$true;Profiles=@($script:cfg.Profiles);ActiveProfile=$defaultId;DefaultProfile=$defaultId;Theme='Dark';Language='zh-TW';AutoUpdate=$false;CaptureNotices=$false;ConnectionNotices=$false}
+      $fixture=[pscustomobject]@{Internal='ACPI\HPQ8001\old';External='USB\VID_1234&PID_5678\old';Startup=$true;Armed=$true;AutoProfile=$true;Profiles=@($script:cfg.Profiles);ActiveProfile=$defaultId;DefaultProfile=$defaultId;Theme='Dark';Language='zh-TW';AutoUpdate=$false;CaptureNotices=$false;ConnectionNotices=$false;CaptureFolder='C:\imported-location'}
       $fixture.Profiles[0].ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'))
       $fixture.Profiles[0].ShortcutsEnabled=$true
       $fixture.Profiles[0].AdvancedRules=@((AdvancedRuleTest 114 0 'Press' 'Text' 'private example' 'notepad.exe'))
@@ -471,9 +508,9 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       # The source shape is exactly a serialized JSON backup, not a typed live object.
       $serialized=$fixture | ConvertTo-Json -Depth 12 -Compress
       $data=$serialized | ConvertFrom-Json
-      $machine=[pscustomobject]@{Internal='ACPI\HPQ8001\local';External='USB\VID_1234&PID_5678\local';Startup=$false}
+      $machine=[pscustomobject]@{Internal='ACPI\HPQ8001\local';External='USB\VID_1234&PID_5678\local';Startup=$false;CaptureFolder='C:\local-capture'}
       $restored=Convert-RestoreSettings $data $machine
-      if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
+      if($restored.Profiles.Count -ne 2 -or $restored.ShortcutRules.Count -ne 2 -or $restored.AdvancedRules.Count -ne 1 -or $restored.Armed -or $restored.AutoProfile -or $restored.ShortcutsEnabled -or $restored.AdvancedEnabled -or $restored.FunctionRowsEnabled -or $restored.Startup -or $restored.Internal -ne $machine.Internal -or $restored.External -ne $machine.External -or $restored.Theme -ne 'Dark' -or $restored.CaptureNotices -or $restored.ConnectionNotices -or $restored.CaptureFolder -ne $machine.CaptureFolder){throw 'Safe backup restoration changed local hardware settings or enabled rules'}
       if(@($restored.Profiles | Where-Object {$_.ShortcutsEnabled -or $_.AdvancedEnabled -or $_.FunctionRowsEnabled}).Count){throw 'Inactive profile restored enabled'}
       $summary=Get-KeyTestSummary 45 8 $restored
       if($summary -notmatch 'Win \+ Insert' -or $summary -notmatch 'Save PNG' -or $summary -notmatch '已停用'){throw 'Key test preview did not match Win+Insert'}
@@ -593,6 +630,20 @@ try {
         if ($check.Width -ne 8 -or $check.Height -ne 6 -or $check.RawFormat.Guid -ne [System.Drawing.Imaging.ImageFormat]::Png.Guid -or $check.GetPixel(0,0).ToArgb() -ne [System.Drawing.Color]::Red.ToArgb()) { throw 'Invalid PNG output' }
     } finally { $check.Dispose() }
     Write-Host 'PNG delivery and decoded pixel test passed.'
+    # Exercise the same destination resolver/writer as a live Win+Insert capture.
+    [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=$folder
+    $configured=[KeySwitch21.HotkeyWindow]::SaveConfiguredPng($bitmap)
+    if([IO.Path]::GetDirectoryName($configured) -ne $folder -or !(Test-Path -LiteralPath $configured)){throw 'Configured screenshot writer used the wrong folder'}
+    $missing=Join-Path $folder 'missing'
+    foreach($invalid in @($missing,'relative','C:relative','\\server.invalid\share','\\?\C:\Windows','C:\Windows:stream',([IO.Path]::GetPathRoot($folder)))){
+      [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=$invalid
+      $rejected=$false;try{[void][KeySwitch21.HotkeyWindow]::SaveConfiguredPng($bitmap)}catch{$rejected=$true}
+      if(!$rejected){throw "Invalid capture destination accepted: $invalid"}
+    }
+    if(Test-Path -LiteralPath $missing){throw 'Missing custom folder recreated'}
+    [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=''
+    if([KeySwitch21.HotkeyWindow]::ConfiguredScreenshotsFolder() -ne [KeySwitch21.HotkeyWindow]::ScreenshotsFolder()){throw 'Default capture folder route changed'}
+    Write-Host 'Custom PNG destination, invalid path rejection, no fallback/recreation and Windows default passed.'
     # The CI runner is isolated; test the same clipboard writer used by real captures.
     # Non-interactive hosts may have no accessible clipboard; distinguish that explicitly.
     if([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA'){
@@ -616,6 +667,7 @@ try {
         }
     }
 } finally {
+    [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=''
     $bitmap.Dispose()
     Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
 }

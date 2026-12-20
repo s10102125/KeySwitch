@@ -290,7 +290,7 @@ if(!$script:cfg.PSObject.Properties['ShortcutRules']){
 if(!$script:cfg.PSObject.Properties['FunctionRows']){$script:cfg | Add-Member -NotePropertyName FunctionRows -NotePropertyValue @()}
 if(!$script:cfg.PSObject.Properties['FunctionRowsEnabled']){$script:cfg | Add-Member -NotePropertyName FunctionRowsEnabled -NotePropertyValue $false}
 if(!$script:cfg.PSObject.Properties['ShortcutsEnabled']){$script:cfg | Add-Member -NotePropertyName ShortcutsEnabled -NotePropertyValue $true}
-foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;OnboardingSeen=(!$script:firstLaunch)}).GetEnumerator()){
+foreach($property in (@{AdvancedRules=@();AdvancedEnabled=$false;Profiles=@();ActiveProfile='';DefaultProfile='';AutoProfile=$false;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=(!$script:firstLaunch)}).GetEnumerator()){
   if(!$script:cfg.PSObject.Properties[$property.Key]){$script:cfg | Add-Member -NotePropertyName $property.Key -NotePropertyValue $property.Value}
 }
 if(Test-Path -LiteralPath $fnPause){
@@ -333,7 +333,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.6 Beta | 鍵盤管理'
+$f.Text='LAYR 3.8.7 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -387,7 +387,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.6 Beta' 627 26 125 26
+$ver=Label '3.8.7 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -1331,9 +1331,41 @@ namespace KeySwitch21 {
       if(String.IsNullOrEmpty(pictures))throw new IOException("找不到 Windows 圖片資料夾。");
       return Path.Combine(pictures,"Screenshots");
     }
+    // A custom destination is explicitly selected on this device. No fallback on errors,
+    // UNC/device/relative paths, network drives, or junctions/symlinks in its ancestry.
+    public static string CustomCaptureFolder="";
+    public static string ValidateCustomCaptureFolder(string requested) {
+      if(String.IsNullOrEmpty(requested))return "";
+      if(requested.Length<4||requested.Length>240||!Char.IsLetter(requested[0])||requested[1]!=':'||requested[2]!='\\'||
+         requested.IndexOf(':',2)>=0||requested.IndexOfAny(new char[]{'/', '"', '<', '>', '|', '*', '?'})>=0)
+        throw new IOException("請選擇現有的本機資料夾，不支援網路、裝置或相對路徑。");
+      foreach(string segment in requested.Substring(3).Split('\\')) {
+        if(segment=="."||segment==".."||segment.EndsWith(".")||segment.EndsWith(" "))
+          throw new IOException("資料夾路徑含有不支援的名稱。");
+      }
+      string full=Path.GetFullPath(requested).TrimEnd('\\');
+      string root=Path.GetPathRoot(full);
+      if(String.IsNullOrEmpty(root)||full.Length<=root.Length||!Directory.Exists(full))
+        throw new IOException("指定的截圖資料夾不存在或已拔除。");
+      DriveType kind=new DriveInfo(root).DriveType;
+      if(kind!=DriveType.Fixed && kind!=DriveType.Removable)
+        throw new IOException("只支援本機固定或卸除式磁碟。");
+      for(DirectoryInfo entry=new DirectoryInfo(full);entry!=null;entry=entry.Parent) {
+        if((entry.Attributes & FileAttributes.ReparsePoint)!=0)throw new IOException("不支援符號連結、接合點或其他重新解析路徑。");
+      }
+      return full;
+    }
+    public static string ConfiguredScreenshotsFolder() {
+      return String.IsNullOrEmpty(CustomCaptureFolder)?ScreenshotsFolder():ValidateCustomCaptureFolder(CustomCaptureFolder);
+    }
+    public static string SaveConfiguredPng(Bitmap image) {
+      bool useDefault=String.IsNullOrEmpty(CustomCaptureFolder);
+      return SavePngCore(image,ConfiguredScreenshotsFolder(),useDefault);
+    }
     // CreateNew prevents overwriting existing screenshots, including simultaneous captures.
-    public static string SavePng(Bitmap image,string folder) {
-      Directory.CreateDirectory(folder);
+    public static string SavePng(Bitmap image,string folder) {return SavePngCore(image,folder,true);}
+    static string SavePngCore(Bitmap image,string folder,bool createFolder) {
+      if(createFolder)Directory.CreateDirectory(folder);
       string prefix="Screenshot_"+DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff",CultureInfo.InvariantCulture);
       for(int i=0;i<100;i++) {
         string path=Path.Combine(folder,prefix+(i==0?"":"_"+i.ToString(CultureInfo.InvariantCulture))+".png");
@@ -1438,7 +1470,7 @@ namespace KeySwitch21 {
           if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);
         }
         // Only a user-triggered action captures the screen. No network transfer.
-        string path=DeliverCapture(image,save,save?ScreenshotsFolder():null);
+        string path=save?SaveConfiguredPng(image):DeliverCapture(image,false,null);
         if(save)LastSavedPath=path;
         ShowCaptureFeedback(true,save);
         return true;
@@ -1503,6 +1535,7 @@ namespace KeySwitch21 {
 '@
   $script:shotHelper=New-Object KeySwitch21.HotkeyWindow
   [KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices
+  [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=if($script:cfg.CaptureFolder -is [string]){$script:cfg.CaptureFolder}else{'<invalid>'}
 }catch{Log "Screenshot helper unavailable: $_"}
 try{
   $script:deviceWatch=New-Object KeySwitch21.DeviceWatch
@@ -1781,13 +1814,12 @@ $shotSave.Add_Click({
 $shotClose.Add_Click({$shotForm.DialogResult=[Windows.Forms.DialogResult]::Cancel})
 $bShot.Add_Click({Open-Shot})
 $mShot.Add_Click({Open-Shot})
-$mScreenshots.Add_Click({
-  try{
-    $folder=[KeySwitch21.HotkeyWindow]::ScreenshotsFolder()
-    [void][IO.Directory]::CreateDirectory($folder)
-    Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"'+$folder+'"')
-  }catch{Notice "無法開啟截圖資料夾：$($_.Exception.Message)" 'Error'}
-})
+function Open-CaptureFolder{
+  $folder=[KeySwitch21.HotkeyWindow]::ConfiguredScreenshotsFolder()
+  if(![KeySwitch21.HotkeyWindow]::CustomCaptureFolder){[void][IO.Directory]::CreateDirectory($folder)}
+  Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"'+$folder+'"')
+}
+$mScreenshots.Add_Click({try{Open-CaptureFolder}catch{Notice "無法開啟截圖資料夾：$($_.Exception.Message)" 'Error'}})
 $mShotOff.Add_Click({
   try{Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII;$script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false;$script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false;Update-Shot -Force;Save-Config;State '自訂快捷鍵與功能列已暫停；規則仍保留。'}catch{State "無法儲存快捷鍵設定：$_"}
 })
@@ -2060,6 +2092,7 @@ $visualTab=Studio-Tab (L '鍵盤配置' 'Keyboard')
 $profileTab=Studio-Tab (L '設定檔' 'Profiles')
 $advancedTab=Studio-Tab (L '進階快捷鍵' 'Advanced')
 $testTab=Studio-Tab (L '按鍵測試' 'Key test')
+$overviewTab=Studio-Tab (L '總覽與截圖' 'Overview & capture')
 $settingsTab=Studio-Tab (L '設定與診斷' 'Settings')
 $studioStatus=Studio-Label $studio '' 18 612 694 32
 $studioClose=Studio-Button $studio (L '完成' 'Done') 734 611 132 32
@@ -2274,7 +2307,9 @@ function Convert-RestoreSettings($data,$current){
   $active=@($profiles | Where-Object {$_.Id -eq $data.ActiveProfile})[0]
   if($active.DeviceId){$active.ShotReceiver=$active.DeviceId}
   # Keep this PC's current hardware selection, login scheduling and safety state.
-  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;Startup=[bool]$current.Startup;Armed=$false;AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;OnboardingSeen=$true}
+  $result=[pscustomobject]@{Internal=[string]$current.Internal;External=[string]$current.External;Startup=[bool]$current.Startup;Armed=$false;AutoProfile=$false;ShotKey=0;Profiles=$profiles;ActiveProfile=$active.Id;DefaultProfile=$data.DefaultProfile;ShortcutsEnabled=$false;FunctionRowsEnabled=$false;AdvancedEnabled=$false;ShortcutRules=@($active.ShortcutRules);FunctionRows=@($active.FunctionRows);AdvancedRules=@($active.AdvancedRules);ShotOnlyUSB=$active.ShotOnlyUSB;ShotReceiver=$active.ShotReceiver;Theme='System';Language='zh-TW';AutoUpdate=$true;CaptureNotices=$true;ConnectionNotices=$true;CaptureFolder='';OnboardingSeen=$true}
+  # Destination is machine-specific and must never be redirected by an imported backup.
+  if($current.CaptureFolder -is [string]){$result.CaptureFolder=$current.CaptureFolder}
   if($data.Theme -in @('System','Light','Dark')){$result.Theme=[string]$data.Theme}
   if($data.Language -in @('zh-TW','en-US')){$result.Language=[string]$data.Language}
   foreach($key in @('AutoUpdate','CaptureNotices','ConnectionNotices')){if($data.$key -is [bool]){$result.$key=$data.$key}}
@@ -2383,6 +2418,7 @@ $pUnbind=Studio-Button $profileTab (L '解除綁定' 'Unbind') 466 364 168 34
 $pDelete=Studio-Button $profileTab (L '刪除設定檔' 'Delete profile') 646 364 180 34
 $pImport=Studio-Button $profileTab (L '匯入 JSON' 'Import JSON') 18 411 185 34
 $pExport=Studio-Button $profileTab (L '匯出目前 JSON' 'Export active JSON') 215 411 239 34
+$pTemplate=Studio-Button $profileTab (L '從範本建立…' 'Create from template…') 466 411 360 34
 $pAuto=Studio-Check $profileTab (L '依鍵盤自動切換（無匹配回 Default，多把匹配時暫停）' 'Auto-switch: one match; fallback Default; multiple matches pause') 18 461 808
 $null=Studio-Label $profileTab (L '設定檔只變更全域快捷鍵，不區分哪把鍵盤的按鍵；不會啟用 HP 屏蔽。多把已綁定鍵盤同時連線時暫停，自行切換可退出自動模式。' 'Profiles change global shortcuts, not per-device input; never arm HP blocking. Multiple matches pause; manual selection exits auto mode.') 18 501 808 48
 # Resolve all relevant endpoints by exact instance ID, never by friendly name.
@@ -2432,6 +2468,46 @@ function Refresh-Profiles{
   $pAuto.Checked=[bool]$script:cfg.AutoProfile
 }
 function Selected-Profile{if($pList.SelectedIndex -lt 0){throw 'Select a profile.'};@($script:cfg.Profiles)[$pList.SelectedIndex]}
+function New-TemplateProfile([string]$name,[string]$template){
+  Validate-ProfileName $name
+  $data=switch($template){
+    'Capture' {@(@{Key=45;Modifiers=0;Action='Clipboard'},@{Key=45;Modifiers=8;Action='Save'});break}
+    'Snip' {@(@{Key=45;Modifiers=0;Action='Snip'},@{Key=45;Modifiers=8;Action='Save'});break}
+    'Media' {@(@{Key=118;Modifiers=3;Action='VolumeDown'},@{Key=119;Modifiers=3;Action='VolumeUp'},@{Key=120;Modifiers=3;Action='Mute'},@{Key=121;Modifiers=3;Action='PlayPause'});break}
+    'Work' {@(@{Key=116;Modifiers=3;Action='Calculator'},@{Key=117;Modifiers=3;Action='Explorer'},@{Key=118;Modifiers=3;Action='Settings'});break}
+    default {throw 'Unknown template.'}
+  }
+  $p=New-Profile $name $false
+  $p.ShortcutRules=@(Get-ShortcutRules $data)
+  Validate-ProfileRules $p.ShortcutRules @() @()
+  return $p
+}
+function Add-TemplateProfile([string]$template,[string]$suggested){
+  $name=$pName.Text.Trim()
+  if(!$name){
+    $name=$suggested;$n=2
+    while(@($script:cfg.Profiles | Where-Object {$_.Name -eq $name}).Count){$name=$suggested+' '+$n;$n++}
+  }
+  $p=New-TemplateProfile $name $template
+  $before=@($script:cfg.Profiles)
+  try{$script:cfg.Profiles=@($before)+@($p);Save-Config}
+  catch{$script:cfg.Profiles=$before;throw}
+  Refresh-Profiles
+  for($i=0;$i -lt $script:cfg.Profiles.Count;$i++){if($script:cfg.Profiles[$i].Id -eq $p.Id){$pList.SelectedIndex=$i;break}}
+  $pName.Clear()
+  $studioStatus.Text=(L '已建立停用的範本設定檔；檢查後切換並手動啟用。' 'Template created disabled; review, activate profile, then enable manually.')
+}
+$templateMenu=New-Object Windows.Forms.ContextMenuStrip
+foreach($spec in @(
+  [pscustomobject]@{Id='Capture';Name=(L '全螢幕截圖' 'Full-screen capture');Label=(L '全螢幕截圖：Ins / Win+Ins' 'Full-screen capture: Ins / Win+Ins')},
+  [pscustomobject]@{Id='Snip';Name=(L '原生剪取' 'Snipping Tool');Label=(L '原生剪取：Ins / Win+Ins' 'Snipping Tool: Ins / Win+Ins')},
+  [pscustomobject]@{Id='Media';Name=(L '媒體控制' 'Media control');Label=(L '媒體控制：Ctrl+Alt+F7–F10' 'Media control: Ctrl+Alt+F7–F10')},
+  [pscustomobject]@{Id='Work';Name=(L '日常工作' 'Everyday work');Label=(L '日常工作：Ctrl+Alt+F5–F7' 'Everyday work: Ctrl+Alt+F5–F7')}
+)){
+  $item=$templateMenu.Items.Add($spec.Label);$item.Tag=$spec
+  $item.Add_Click({param($sender,$e) try{Add-TemplateProfile $sender.Tag.Id $sender.Tag.Name}catch{$studioStatus.Text=$_.Exception.Message}})
+}
+$pTemplate.Add_Click({$templateMenu.Show($pTemplate,(New-Object Drawing.Point(0,$pTemplate.Height)))})
 function Add-NewProfile([bool]$clone){
   try{$name=$pName.Text.Trim();Validate-ProfileName $name;Store-ActiveProfile;$p=New-Profile $name $clone;$script:cfg.Profiles=@($script:cfg.Profiles)+@($p);$script:cfg.AutoProfile=$false;Switch-Profile $p.Id;Refresh-Studio;$pName.Clear()}catch{$studioStatus.Text=$_.Exception.Message}
 }
@@ -2658,6 +2734,71 @@ $testCapture.Add_TextChanged({
   }
 })
 $testClear.Add_Click({if($script:shotHelper){$testCapture.SetCapture(0,0);$testCapture.Focus()}})
+# Read-only overview of the active profile; configured state is not a hook/driver status.
+$null=Studio-Label $overviewTab (L '目前設定檔的快捷鍵' 'Current profile shortcuts') 18 12 808 30
+$oStatus=Studio-Label $overviewTab '' 18 46 808 26
+$null=Studio-Label $overviewTab (L '搜尋規則' 'Find rules') 18 84 98 25
+$oSearch=Studio-Text $overviewTab 120 80 538 30
+$oCount=Studio-Label $overviewTab '' 674 84 152 26
+Name-Control $oSearch '搜尋全部快捷鍵' 'Search all shortcuts'
+$oRules=Studio-List $overviewTab 18 121 808 224;$oRules.HorizontalScrollbar=$true
+Name-Control $oRules '已儲存的快捷鍵總覽' 'Saved shortcut overview'
+$null=Studio-Label $overviewTab (L '僅顯示已儲存規則及啟用偏好，並非熱鍵註冊或硬體狀態。進階草稿須先儲存。' 'Saved rules and enable preferences only, not runtime registration or driver state.') 18 352 808 35
+$null=Studio-Label $overviewTab (L 'LAYR 全螢幕 PNG 儲存位置' 'LAYR full-screen PNG destination') 18 391 808 26
+$oFolder=Studio-Text $overviewTab 18 420 808 30;$oFolder.ReadOnly=$true
+Name-Control $oFolder '目前截圖儲存資料夾' 'Current screenshot destination'
+$oChoose=Studio-Button $overviewTab (L '選擇資料夾…' 'Choose folder…') 18 459 223 34
+$oDefault=Studio-Button $overviewTab (L '使用 Windows 預設' 'Use Windows default') 253 459 279 34
+$oOpen=Studio-Button $overviewTab (L '開啟資料夾' 'Open folder') 544 459 282 34
+$oFolderStatus=Studio-Label $overviewTab (L '僅影響 LAYR 存檔；Windows 剪取工具的儲存位置由 Windows 設定。' 'Affects LAYR saves only. Windows Snipping Tool manages its own location.') 18 500 808 45
+function Get-SavedShortcutOverview($settings,[bool]$paused){
+  $rows=@()
+  $state={param($enabled) if($paused){L '安全暫停' 'Paused'}elseif($enabled){L '偏好已啟用' 'Enabled preference'}else{L '已停用' 'Disabled'}}
+  foreach($r in @(Get-ShortcutRules $settings.ShortcutRules)){
+    $rows+=((L '一般' 'Ordinary')+' · '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers)+' → '+(Action-Name $r.Action)+' ['+(& $state $settings.ShortcutsEnabled)+']')
+  }
+  foreach($r in @(Get-FunctionRows $settings.FunctionRows)){
+    $rows+=('Fn · '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+' → '+(Action-Name $r.Action)+' / Fn: '+[KeySwitch21.HotkeyWindow]::Describe($r.ReturnKey,0)+' ['+(& $state $settings.FunctionRowsEnabled)+']')
+  }
+  foreach($r in @(Get-AdvancedRules $settings.AdvancedRules)){
+    $scope=if($r.Scope){$r.Scope}else{'Global'}
+    $rows+=((L '進階' 'Advanced')+' · '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers)+' · '+$r.Gesture+' → '+(Advanced-Name $r.Action)+' ['+$scope+'] ['+(& $state $settings.AdvancedEnabled)+']')
+  }
+  return $rows
+}
+function Refresh-Overview{
+  $paused=Test-Path -LiteralPath $fnPause;$script:overviewPaused=$paused
+  $rows=@(Get-SavedShortcutOverview $script:cfg $paused)
+  $oStatus.Text=(L '目前設定檔：' 'Active profile: ')+(Profile-Name $script:cfg.ActiveProfile)
+  $oRules.Items.Clear()
+  foreach($line in $rows){if(Test-RuleSearch $line $oSearch.Text){[void]$oRules.Items.Add($line)}}
+  $oCount.Text=('{0} / {1}' -f $oRules.Items.Count,$rows.Count)
+}
+function Refresh-CaptureFolder{
+  try{
+    $custom=[KeySwitch21.HotkeyWindow]::CustomCaptureFolder
+    $oFolder.Text=[KeySwitch21.HotkeyWindow]::ConfiguredScreenshotsFolder()
+  }catch{$oFolder.Text=[string]$script:cfg.CaptureFolder;$oFolderStatus.Text=(L '指定位置不可用，存檔將失敗；不會改存其他位置。' 'Destination unavailable; saves fail without fallback.');return}
+  $oFolderStatus.Text=(L '僅影響 LAYR 存檔。Windows 剪取工具由 Windows 管理；不支援網路或連結資料夾。' 'LAYR saves only. Snipping Tool is managed by Windows. Network and link folders are unsupported.')
+}
+function Set-CaptureFolder([string]$requested){
+  $value=[KeySwitch21.HotkeyWindow]::ValidateCustomCaptureFolder($requested)
+  $before=$script:cfg.CaptureFolder
+  try{$script:cfg.CaptureFolder=$value;Save-Config}
+  catch{$script:cfg.CaptureFolder=$before;throw}
+  [KeySwitch21.HotkeyWindow]::CustomCaptureFolder=$value
+  Refresh-CaptureFolder
+}
+$oSearch.Add_TextChanged({Refresh-Overview})
+$oChoose.Add_Click({
+  $dialog=New-Object Windows.Forms.FolderBrowserDialog;$dialog.ShowNewFolderButton=$false
+  $dialog.Description=(L '選擇現有本機資料夾；LAYR 全螢幕 PNG 將存於此處。' 'Choose an existing local folder for LAYR full-screen PNG files.')
+  try{if($dialog.ShowDialog($studio) -eq 'OK'){Set-CaptureFolder $dialog.SelectedPath;$studioStatus.Text=(L '已儲存截圖位置。' 'Capture destination saved.')}}
+  catch{$studioStatus.Text=$_.Exception.Message}finally{$dialog.Dispose()}
+})
+$oDefault.Add_Click({try{Set-CaptureFolder '';$studioStatus.Text=(L '已恢復 Windows 預設位置。' 'Windows default restored.')}catch{$studioStatus.Text=$_.Exception.Message}})
+$oOpen.Add_Click({try{Open-CaptureFolder}catch{$studioStatus.Text=$_.Exception.Message}})
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $overviewTab){Refresh-Overview;Refresh-CaptureFolder}})
 # Settings and privacy-respecting diagnostics
 $null=Studio-Label $settingsTab (L '外觀與語言' 'Appearance and language') 18 18 808 34
 $null=Studio-Label $settingsTab (L '主題' 'Theme') 18 65 160 23
@@ -2675,7 +2816,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.6 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.7 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2722,7 +2863,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 3.8.6 Beta'
+    'LAYR 3.8.7 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -2743,6 +2884,7 @@ function Start-DiagnosticScan{
 }
 $diagTimer=New-Object Windows.Forms.Timer;$diagTimer.Interval=250
 $diagTimer.Add_Tick({
+  if($studio.Visible -and $tabs.SelectedTab -eq $overviewTab -and $script:overviewPaused -ne (Test-Path -LiteralPath $fnPause)){Refresh-Overview}
   if(!$script:diagTask){return}
   $now=[Diagnostics.Stopwatch]::GetTimestamp()
   if(!$script:diagExpired -and ((Observation-AgeMs $script:diagStarted $now) -gt 2500 -or $script:diagSerial -ne (Diagnostic-Serial))){
@@ -2811,7 +2953,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.6'){
+    if($latest -gt [version]'3.8.7'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -2822,7 +2964,7 @@ $releaseTimer.Add_Tick({
 $releaseTimer.Start()
 function Refresh-Studio{
   $script:visualUndo=$null;$vSearch.Clear();$aSearch.Clear()
-  Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics
+  Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics;Refresh-Overview;Refresh-CaptureFolder
   $sTheme.SelectedItem=[string]$script:cfg.Theme;$sLanguage.SelectedItem=[string]$script:cfg.Language;$sAuto.Checked=[bool]$script:cfg.AutoUpdate
   $noticeCapture.Checked=[bool]$script:cfg.CaptureNotices;$noticeConnection.Checked=[bool]$script:cfg.ConnectionNotices
   if($script:shotHelper){$testCapture.SetCapture(0,0);$testOutput.Text=Get-KeyTestSummary 0 0 $script:cfg}
@@ -3193,7 +3335,7 @@ $mRestore.Add_Click({
     Save-Json $config $next
     $script:cfg=$next;$script:shotWanted=-1;$script:armed=$false
     Invalidate-ProfileRoute;Invalidate-ShotProof
-    if($script:shotHelper){[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices}
+    if($script:shotHelper){[KeySwitch21.HotkeyWindow]::CaptureNoticesEnabled=[bool]$script:cfg.CaptureNotices;[KeySwitch21.HotkeyWindow]::CustomCaptureFolder=if($script:cfg.CaptureFolder -is [string]){$script:cfg.CaptureFolder}else{'<invalid>'}}
     $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
     Refresh-Studio;Update-Shot -Force
     Notice '還原完成，原設定已備份。所有自訂輸入維持暫停；請檢查規則後手動啟用。外觀／語言於下次啟動套用。'
