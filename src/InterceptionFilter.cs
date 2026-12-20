@@ -1,4 +1,4 @@
-﻿// LAYR 3.8.1 experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 4.0.0 beta experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -35,6 +35,10 @@ namespace KeySwitch23
             if(stableSince<0||now<stableSince)stableSince=now;
             if(now-stableSince<1500)return false;
             recovering=false;stableSince=-1;return true;
+        }
+        // Measure freshness from request start, not task completion.
+        public static bool FreshObservation(long started,long now,long maxAge){
+            return started>=0&&now>=started&&maxAge>=0&&now-started<=maxAge;
         }
         public static bool PowerGap(long previous,long current){
             return current<previous || current-previous>TimeSpan.FromSeconds(5).Ticks;
@@ -185,6 +189,7 @@ namespace KeySwitch23
             if(ext==0||(externalKind=="Bluetooth"&&ext!=1))throw new InvalidOperationException("Interception 未能安全識別所選外接鍵盤；已停止屏蔽。");
             return target;
         }
+        public static bool IsClearedFilter(ushort mask){return mask==0;}
         void Release(Api api,ref IntPtr context,ref int target)
         {
             notices.Uncertain();
@@ -197,6 +202,8 @@ namespace KeySwitch23
                     int chosen=target;
                     Api.Predicate only=delegate(int d){return d==chosen?1:0;};
                     api.SetFilter(context,only,0);
+                    if(!IsClearedFilter(api.GetFilter(context,chosen)))
+                        throw new InvalidOperationException("驅動未確認清除屏蔽遮罩。");
                     // Drain only already-pending packets from the targeted device.
                     // They were generated while the internal keyboard was being suppressed.
                     IntPtr stroke=Marshal.AllocHGlobal(32);
@@ -205,7 +212,8 @@ namespace KeySwitch23
                             int d=api.Wait(context,0); if(d==0)break;
                             if(d<1||d>20)break;
                             if(api.Receive(context,d,stroke,1)<=0)break;
-                            if(d!=chosen||!StillTarget(api,context,d))api.Send(context,d,stroke,1);
+                            if((d!=chosen||!StillTarget(api,context,d))&&api.Send(context,d,stroke,1)!=1)
+                                throw new InvalidOperationException("解除期間未確認轉發非目標封包。");
                         }
                     } finally{Marshal.FreeHGlobal(stroke);}
                 }
@@ -257,8 +265,12 @@ namespace KeySwitch23
                     }
                     if(pending!=null && pending.IsCompleted){
                         if(!obsolete){
+                            if(!ConnectionNoticeTracker.FreshObservation(started,watch.ElapsedMilliseconds,1500)){
+                                Release(api,ref context,ref target);
+                                throw new TimeoutException("裝置觀察結果逾期，已要求解除屏蔽。");
+                            }
                             valid=ValidSnapshot(pending.Result);
-                            if(valid)lastSafe=watch.ElapsedMilliseconds;
+                            if(valid)lastSafe=started;
                             if(!valid && context!=IntPtr.Zero){
                                 Release(api,ref context,ref target);
                                 proofKey=-1;proofDeadline=0;
@@ -276,18 +288,19 @@ namespace KeySwitch23
                     if(context!=IntPtr.Zero && !LiveBluetooth()){
                         valid=false;Release(api,ref context,ref target);PublishRecovery("bluetooth-unconfirmed");proofKey=-1;proofDeadline=0;lastSafe=-10000;nextProbe=now;
                     }
-                    if(context!=IntPtr.Zero && (!valid||now-lastSafe>2100)){
+                    if(context!=IntPtr.Zero && (!valid||!ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100))){
                         Release(api,ref context,ref target);
                         proofKey=-1;proofDeadline=0;
                         if(valid)throw new TimeoutException("裝置確認已過期，已解除屏蔽。");
                     }
-                    if(valid && LiveBluetooth() && context==IntPtr.Zero && now-lastSafe<=1000){
+                    if(valid && LiveBluetooth() && context==IntPtr.Zero && ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,1000)){
                         status="正在確認 HP 內建鍵盤和指定外接鍵盤…";
                         context=api.Create();
                         if(context==IntPtr.Zero)throw new InvalidOperationException("Interception 驅動未載入、被阻擋或已被其他程式使用。");
                         target=FindDevice(api,context);
+                        long confirmationStarted=watch.ElapsedMilliseconds;
                         Task<KeySwitch22.KeyboardInfo[]> confirmation=KeySwitch22.DeviceProbe.SnapshotAsync();
-                        if(!confirmation.Wait(1200)){
+                        if(!confirmation.Wait(1200)||!ConnectionNoticeTracker.FreshObservation(confirmationStarted,watch.ElapsedMilliseconds,1200)){
                             Release(api,ref context,ref target);
                             throw new TimeoutException("裝置確認逾時。");
                         }
@@ -298,7 +311,7 @@ namespace KeySwitch23
                             valid=false;lastSafe=-10000;nextProbe=watch.ElapsedMilliseconds+180;
                             continue;
                         }
-                        lastSafe=watch.ElapsedMilliseconds;valid=true;
+                        lastSafe=confirmationStarted;valid=true;
                         int chosen=target;
                         Api.Predicate only=delegate(int d){return d==chosen?1:0;};
                         const ushort physical=0x000f;

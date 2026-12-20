@@ -24,3 +24,5 @@
 停止測試、儲存工作，用滑鼠或觸控板點擊系統匣「緊急恢復／一鍵暫停全部」；若畫面無反應，使用開始功能表 → KeySwitch → 緊急恢復鍵盤。若仍異常，使用滑鼠重新開機。必要時於退出 LAYR 後依使用說明移除選用驅動並再次重開機。不要停用 Windows 安全保護。
 
 [HP 實機驗收清單](tests/HP-acceptance.md) · [完整說明](src/使用說明.txt) · [版本日誌](CHANGELOG.md)
+
+正式發布前的驗收標準：[RELEASE-READINESS.md](RELEASE-READINESS.md)。4.0.0 維持 Beta，不能視為所有硬體已相容。

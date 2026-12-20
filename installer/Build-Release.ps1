@@ -40,7 +40,39 @@ try{
     }
   }finally{$sha.Dispose()}
   $zip=Join-Path $root ("downloads\LAYR-v"+$version+"-Beta.zip")
+  # Verify the fallback ZIP matches the exact versioned source tree and docs.
+  # Fail publication for missing/extra/duplicate entries, paths outside the package, or stale bytes.
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $prefix="LAYR-$version/"
+  $expected=@{}
+  foreach($file in (Get-ChildItem -LiteralPath $src -File)){$expected[$prefix+$file.Name]=$file.FullName}
+  foreach($name in @('README.md','CHANGELOG.md','SUPPORT.md','RELEASE-READINESS.md','tests/HP-acceptance.md','docs/assets/layr-icon.png','docs/assets/layr-symbol.png','docs/assets/layr-wordmark.png')){
+    $expected[$prefix+$name]=Join-Path $root $name
+  }
+  $archive=[IO.Compression.ZipFile]::OpenRead($zip)
+  $zipHasher=[Security.Cryptography.SHA256]::Create()
+  $seen=@{}
+  try{
+    foreach($entry in $archive.Entries){
+      $name=$entry.FullName
+      if(!$expected.ContainsKey($name) -or $seen.ContainsKey($name)){throw "Unexpected or duplicate ZIP member: $name"}
+      $seen[$name]=$true
+      $source=$expected[$name]
+      if($entry.Length -ne (Get-Item -LiteralPath $source).Length){throw "ZIP size mismatch: $name"}
+      $stream=$entry.Open()
+      try{$actual=[BitConverter]::ToString($zipHasher.ComputeHash($stream)).Replace('-','')}finally{$stream.Dispose()}
+      if($actual -ne (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash){throw "ZIP payload mismatch: $name"}
+    }
+    if($seen.Count -ne $expected.Count){throw 'ZIP member count mismatch'}
+  }finally{$zipHasher.Dispose();$archive.Dispose()}
+  $zipDigest=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+  $zipName=Split-Path $zip -Leaf
+  $checksumLines=@(Get-Content -LiteralPath (Join-Path $root 'downloads/SHA256SUMS.txt') | Where-Object {$_ -match ('^[0-9a-fA-F]{64}  '+[regex]::Escape($zipName)+'$')})
+  if($checksumLines.Count -ne 1 -or $checksumLines[0].Substring(0,64) -ne $zipDigest){throw 'ZIP checksum manifest mismatch'}
   Copy-Item -LiteralPath $zip -Destination $OutputFolder -Force
+  if((Get-FileHash -LiteralPath (Join-Path $OutputFolder $zipName) -Algorithm SHA256).Hash -ne $zipDigest){throw 'Published ZIP copy mismatch'}
+  Write-Host "Fallback ZIP verified byte-for-byte ($($seen.Count) members) and checksum matched."
   Get-ChildItem -LiteralPath $OutputFolder -File | Where-Object {$_.Extension -in @('.exe','.zip')} | ForEach-Object {('{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),$_.Name)} | Set-Content (Join-Path $OutputFolder 'SHA256SUMS.txt') -Encoding ASCII
   Write-Host "LAYR installer compiled and all embedded resources verified: $setup"
 }finally{

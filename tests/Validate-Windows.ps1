@@ -85,6 +85,51 @@ if(!$tracker.Disconnected()){throw 'New disconnect was suppressed'}
 if([KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000000) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(0,50000001) -or ![KeySwitch23.ConnectionNoticeTracker]::PowerGap(10,0)){throw 'Power/time gap detection regression'}
 Write-Host 'Recovery/reconnect deduplication, flapping and power gap checks passed (synthetic state).'
 
+if(![KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,1600,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,1601,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(100,99,1500) -or [KeySwitch23.ConnectionNoticeTracker]::FreshObservation(-1,0,1500)){throw 'Driver observation freshness regression'}
+if(![KeySwitch23.HpInputFilter]::IsClearedFilter(0) -or [KeySwitch23.HpInputFilter]::IsClearedFilter(1) -or [KeySwitch23.HpInputFilter]::IsClearedFilter(65535)){throw 'Driver clear-mask verification regression'}
+Write-Host 'Driver observation start-age and clear-mask checks passed (synthetic values, no driver).'
+
+# Exercise the actual independent recovery functions using disposable paths, no PnP.
+& {
+    $tokens=$null;$errors=$null
+    $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+    foreach($name in @('Invoke-RecoverySteps','Stop-Auto','Request-EmergencyRecovery','Pause-UI')){
+        $definition=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $recoveryDir=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-recovery-'+[Guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $recoveryDir)
+    function With-Lock([scriptblock]$work){& $work}
+    function Restore-Inner{$script:legacyCalled++;if($script:legacyFail){throw 'mock legacy restore failure'}}
+    function Save-Config{$script:savedCalled++}
+    function State([string]$message){$script:recoveryState=$message}
+    function Show-Window{$script:recoveryShown=$true}
+    try{
+        foreach($case in @('ok','shortcut-marker','filter-marker','both-markers','legacy')){
+            $caseDir=Join-Path $recoveryDir $case;[void](New-Item -ItemType Directory -Path $caseDir)
+            $fnPause=Join-Path $caseDir 'function-paused.flag';$pause=Join-Path $caseDir 'paused.flag'
+            if($case -in @('shortcut-marker','both-markers')){[void](New-Item -ItemType Directory -Path $fnPause)}
+            if($case -in @('filter-marker','both-markers')){[void](New-Item -ItemType Directory -Path $pause)}
+            $script:legacyCalled=0;$script:legacyFail=($case -eq 'legacy');$failed=$false
+            try{Request-EmergencyRecovery}catch{$failed=$true}
+            if($script:legacyCalled -ne 1 -or $failed -ne ($case -ne 'ok')){throw "Recovery stopped after independent failure: $case"}
+            if($case -notin @('shortcut-marker','both-markers') -and !(Test-Path -LiteralPath $fnPause -PathType Leaf)){throw 'Shortcut pause step not attempted'}
+            if($case -notin @('filter-marker','both-markers') -and !(Test-Path -LiteralPath $pause -PathType Leaf)){throw 'Blocking pause step not attempted'}
+        }
+        # In-process emergency pause must still save the disabled preferences if marker creation fails.
+        $ui=Join-Path $recoveryDir 'ui';[void](New-Item -ItemType Directory -Path $ui)
+        $fnPause=Join-Path $ui 'function-paused.flag';[void](New-Item -ItemType Directory -Path $fnPause)
+        $pause=Join-Path $ui 'paused.flag';$journal=Join-Path $ui 'restore.json'
+        $script:filter=[pscustomobject]@{Stopped=0};$script:filter|Add-Member ScriptMethod RequestStop {$this.Stopped++}
+        $script:shotHelper=[pscustomobject]@{Stopped=0};$script:shotHelper|Add-Member ScriptMethod Stop {$this.Stopped++}
+        $script:cfg=[pscustomobject]@{Armed=$true;ShortcutsEnabled=$true;FunctionRowsEnabled=$true;AdvancedEnabled=$true;AutoProfile=$true;ShortcutRules=@((Rule 45 0 'Clipboard'))}
+        $script:savedCalled=0;$script:recoveryShown=$false
+        Pause-UI -All
+        if($script:filter.Stopped -ne 1 -or $script:shotHelper.Stopped -ne 1 -or $script:savedCalled -ne 1 -or $script:cfg.Armed -or $script:cfg.ShortcutsEnabled -or $script:cfg.FunctionRowsEnabled -or $script:cfg.AdvancedEnabled -or $script:cfg.AutoProfile -or $script:cfg.ShortcutRules.Count -ne 1 -or !(Test-Path -LiteralPath $pause -PathType Leaf) -or !$script:recoveryShown){throw 'In-process recovery partial-failure regression'}
+        Write-Host 'Independent emergency recovery and partial-failure reporting passed (mocked legacy/UI, real disposable marker files).'
+    }finally{$script:filter=$null;$script:shotHelper=$null;$script:legacyFail=$false;Remove-Item -LiteralPath $recoveryDir -Recurse -Force}
+}
+
 # Execute the actual emergency marker branch, including the modal editor case.
 & {
     $tokens=$null;$errors=$null

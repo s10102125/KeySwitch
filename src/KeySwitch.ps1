@@ -188,9 +188,26 @@ function Restore-Inner([string]$token=''){
   Remove-Item -LiteralPath $journal -Force
   Log "Restored $($j.Id)"
 }
+# Attempt each independent recovery action even when another action fails.
+# Report partial failure instead of claiming the keyboard has recovered.
+function Invoke-RecoverySteps([scriptblock[]]$steps){
+  $issues=@()
+  foreach($step in $steps){
+    try{& $step}catch{$issues+= $_.Exception.Message}
+  }
+  if($issues.Count){throw ('部分復原步驟未完成：'+($issues -join '；'))}
+}
 function Stop-Auto{
-  Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII
-  With-Lock {Restore-Inner}
+  Invoke-RecoverySteps @(
+    {Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII -ErrorAction Stop},
+    {With-Lock {Restore-Inner}}
+  )
+}
+function Request-EmergencyRecovery{
+  Invoke-RecoverySteps @(
+    {Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII -ErrorAction Stop},
+    {Stop-Auto}
+  )
 }
 function Make-Action([string]$mode){
   New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+$main+'" '+$mode) -WorkingDirectory $dir
@@ -222,7 +239,7 @@ if($Install){
 if(!(Test-Path -LiteralPath $dir)){Write-Host '請先安裝 LAYR。';exit 1}
 if($Recover -or $BootRecover){
   try{
-    if($Recover){Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII; Stop-Auto; Notice '已發出解除屏蔽及所有自訂快捷鍵的復原要求。請等候數秒；若未恢復，退出 LAYR 或重新開機。'}
+    if($Recover){Request-EmergencyRecovery; Notice '已發出解除屏蔽及所有自訂快捷鍵的復原要求。請等候數秒；若未恢復，退出 LAYR 或重新開機。'}
     elseif(Test-Path -LiteralPath $journal){Stop-Auto}
   }catch{Log "Recovery failed: $_"; if($Recover){Notice "恢復未確認：$_" 'Error'};exit 1}
   exit
@@ -333,7 +350,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 3.8.7 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.0 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -387,7 +404,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
 $sub.ForeColor=$muted
-$ver=Label '3.8.7 Beta' 627 26 125 26
+$ver=Label '4.0.0 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
@@ -2816,7 +2833,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 3.8.7 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.0 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -2863,7 +2880,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 3.8.7 Beta'
+    'LAYR 4.0.0 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -2953,7 +2970,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'3.8.7'){
+    if($latest -gt [version]'4.0.0'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3148,28 +3165,22 @@ Update-Shot -Force
 
 
 function Pause-UI([switch]$All){
-  # Stop the filter before any potentially failing file or configuration operation.
-  if($script:filter){$script:filter.RequestStop()}
-  if($All){
-    try{Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII}catch{Log "Pause marker: $_"}
-    $script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
-    if($script:shotHelper){$script:shotHelper.Stop()}
-    $script:cfg.ShortcutsEnabled=$false
-    $script:shotWanted=-1
-  }
-  if($All -and $script:cfg.FunctionRowsEnabled){
-    $script:cfg.FunctionRowsEnabled=$false
-    if($script:shotHelper){$script:shotHelper.StopFunctionRows()}
-    $script:shotWanted=-1
-  }
+  # In-memory stop requests precede disk writes and continue independently.
+  $steps=@({if($script:filter){$script:filter.RequestStop()}})
   $script:armed=$false;$script:cfg.Armed=$false
-  if($script:filter){$script:filter.RequestStop()}
+  if($All){
+    $script:cfg.AdvancedEnabled=$false;$script:cfg.AutoProfile=$false
+    $script:cfg.ShortcutsEnabled=$false;$script:cfg.FunctionRowsEnabled=$false
+    $script:shotWanted=-1
+    $steps+= {if($script:shotHelper){$script:shotHelper.Stop()}}
+    $steps+= {Set-Content -LiteralPath $fnPause -Value 'STOP' -Encoding ASCII -ErrorAction Stop}
+  }
+  $steps+= {if(Test-Path -LiteralPath $journal){Stop-Auto}else{Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII -ErrorAction Stop}}
+  $steps+= {Save-Config}
   try{
-    Set-Content -LiteralPath $pause -Value 'STOP' -Encoding ASCII
-    if(Test-Path -LiteralPath $journal){Stop-Auto}
-    Save-Config
+    Invoke-RecoverySteps $steps
     if($All){State '已要求解除輸入屏蔽；全部自訂快捷鍵已暫停，規則仍保留。'}else{State '已要求解除輸入屏蔽。'}
-  }catch{State "恢復未確認：$($_.Exception.Message)";Show-Window}
+  }catch{State ("恢復未確認：$($_.Exception.Message)");Show-Window}
 }
 # No UI blocking while a normal exit waits for the driver worker.
 function Exit-RecoveryDecision([bool]$running,[bool]$failed,[long]$elapsed){
@@ -3185,7 +3196,7 @@ function Show-FilterNotice{
     if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
     $shown=$false
     if($script:shotHelper){$shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail)}
-    if(!$shown){$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,[Windows.Forms.ToolTipIcon]::Info)}
+    if(!$shown){$icon=if($notice.IsFailure){[Windows.Forms.ToolTipIcon]::Warning}else{[Windows.Forms.ToolTipIcon]::Info};$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,$icon)}
   }
 }
 $timer=New-Object Windows.Forms.Timer
@@ -3397,7 +3408,7 @@ try{
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$diagTimer.Stop();$diagTimer.Dispose();$studio.Dispose()
-  $shotForm.Dispose();$fnForm.Dispose();$pairMenu.Dispose()
+  $shotForm.Dispose();$fnForm.Dispose();$pairMenu.Dispose();$templateMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
   try{With-Lock {Restore-Inner}}catch{Log "Final recovery error: $_"}
