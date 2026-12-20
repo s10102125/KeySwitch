@@ -91,6 +91,20 @@ function Auto-ShieldDecision($settings,[bool]$paused,[bool]$recovery,[bool]$uncl
   if(!$ready){return 'Unavailable'}
   return 'Ready'
 }
+# Pure view decision: an allocated filter session is not necessarily shielding.
+function Shield-UiDecision([bool]$session,[bool]$running,[bool]$stopping,[bool]$proof,[bool]$blocked,[bool]$recoveryFailed,[bool]$scanning,[bool]$probeReady,[string]$workerStatus){
+  if($recoveryFailed){return 'RecoveryFailed'}
+  if($session){
+    if(!$running -or $stopping){return 'Stopping'}
+    if($proof){return 'Proof'}
+    if($blocked){return 'Blocked'}
+    if($workerStatus -like '等候指定外接鍵盤*'){return 'Waiting'}
+    return 'Checking'
+  }
+  if($scanning){return 'Scanning'}
+  if(!$probeReady){return 'Unavailable'}
+  return 'Ready'
+}
 function Legacy-Device($id){
   if(!(Safe-Id $id)){return}
   try { $d=Get-PnpDevice -InstanceId $id -ErrorAction Stop; if($d.InstanceId -eq $id){$d} } catch {}
@@ -372,7 +386,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.5 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.6 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,580)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -424,10 +438,13 @@ try{$brandPicture.Image=Load-BrandImage (Join-Path $dir 'LAYR-logo.png')}catch{L
 $f.Controls.Add($brandPicture)
 $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
-$sub=Label '鍵盤切換・自訂快捷鍵' 90 57 540 25
+$sub=Label '鍵盤切換・自訂快捷鍵' 90 57 365 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.5 Beta' 627 26 125 26
+$ver=Label '4.0.6 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
+$shieldBadge=Label '屏蔽：準備中' 461 57 295 25
+$shieldBadge.TextAlign='MiddleRight';$shieldBadge.ForeColor=$muted
+Name-Control $shieldBadge '目前輸入屏蔽狀態' 'Current input blocking status'
 $status=Label '正在準備…' 24 96 732 43
 $status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
 $scanProgress=New-Object Windows.Forms.ProgressBar
@@ -487,6 +504,7 @@ $mProfiles=$menu.Items.Add('切換設定檔')
 $mFn=$menu.Items.Add('功能列設定')
 $mFnOff=$menu.Items.Add('暫停功能列反轉')
 $mShotOff=$menu.Items.Add('暫停所有自訂快捷鍵')
+$mShieldOnly=$menu.Items.Add('只暫停輸入屏蔽（保留快捷鍵）')
 $mStop=$menu.Items.Add('緊急恢復／一鍵暫停全部')
 $mBackup=$menu.Items.Add('匯出完整設定備份…')
 $mBackups=$menu.Items.Add('開啟升級備份資料夾')
@@ -509,8 +527,37 @@ $script:scanTask=$null
 $script:scanMode=''
 $script:scanStarted=[DateTime]::MinValue
 $script:scanTimedOut=$false
+function Read-ShieldUiState{
+  $session=$script:filter
+  $running=$false;$stopping=$false;$proof=$false;$blocked=$false;$releaseFailed=$script:filterRecoveryFailed;$workerStatus=''
+  if($session){
+    $running=$session.IsRunning;$stopping=$session.IsStopping;$proof=$session.IsAwaitingProof;$blocked=$session.IsBlocked
+    $releaseFailed=$releaseFailed -or $session.ReleaseFailed;$workerStatus=$session.Status
+  }
+  Shield-UiDecision ($null -ne $session) $running $stopping $proof $blocked $releaseFailed ($null -ne $script:scanTask) ([bool]$script:probeReady) $workerStatus
+}
+function Refresh-ShieldUi{
+  $view=Read-ShieldUiState
+  $english=$script:cfg.Language -eq 'en-US'
+  $buttonText=switch($view){
+    'Ready'{if($english){'Enable blocking'}else{'啟用輸入屏蔽'}}
+    'Proof'{if($english){'Verify keyboard'}else{'等待按鍵驗證'}}
+    'Blocked'{if($english){'Blocking active'}else{'已啟用屏蔽'}}
+    'Waiting'{if($english){'Awaiting keyboard'}else{'等待外接鍵盤'}}
+    'Checking'{if($english){'Checking…'}else{'正在安全確認…'}}
+    'Stopping'{if($english){'Restoring…'}else{'正在解除屏蔽…'}}
+    'RecoveryFailed'{if($english){'Restart required'}else{'請重新開機'}}
+    'Scanning'{if($english){'Scanning…'}else{'裝置掃描中…'}}
+    default{if($english){'Unavailable'}else{'掃描元件不可用'}}
+  }
+  $badgeText=if($view -eq 'Ready'){if($english){'Blocking: off'}else{'屏蔽：未啟用'}}elseif($view -eq 'Proof'){if($english){'Blocking: verification pending'}else{'屏蔽：尚未確認（請按內建 A）'}}else{if($english){'Blocking: '+$buttonText}else{'屏蔽：'+$buttonText}}
+  if($bArm.Text -ne $buttonText){$bArm.Text=$buttonText}
+  if($shieldBadge.Text -ne $badgeText){$shieldBadge.Text=$badgeText}
+  $canArm=($view -eq 'Ready')
+  if($bArm.Enabled -ne $canArm){$bArm.Enabled=$canArm}
+}
 function Scan-Buttons([bool]$enabled){
-  $bBase.Enabled=$enabled;$bScan.Enabled=$enabled;$bArm.Enabled=$enabled
+  $bBase.Enabled=$enabled;$bScan.Enabled=$enabled;$bArm.Enabled=($enabled -and !$script:filter -and !$script:filterRecoveryFailed -and $script:probeReady)
   $scanProgress.Visible=!$enabled
   if($enabled){$scanProgress.MarqueeAnimationSpeed=0}else{$scanProgress.MarqueeAnimationSpeed=30}
 }
@@ -3102,7 +3149,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.5 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.6 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3149,7 +3196,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.5 Beta'
+    'LAYR 4.0.6 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3239,7 +3286,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.5'){
+    if($latest -gt [version]'4.0.6'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3534,6 +3581,7 @@ $timer.Add_Tick({
     if($script:filter){if($hard){$script:filter.NotifyDeviceChange()}else{$script:filter.NotifyTopologyChange()}}
   }
   if(!$script:filter -and !$script:autoStartAttempted -and !$script:scanTask -and !$script:exitWatch -and !$script:closing){Try-AutoShield}
+  Refresh-ShieldUi
   Show-FilterNotice
   if(!$script:filter){return}
   $message=$script:filter.Status
@@ -3572,6 +3620,7 @@ $timer.Add_Tick({
     }
     if($canClear){Clear-CompletedFilterSession $script:filter}
     $script:filter=$null
+    Refresh-ShieldUi
     try{Save-Config}catch{}
     if($script:exitWatch){
       $script:exitWatch=$null
@@ -3627,6 +3676,7 @@ function Start-ShieldSession([string]$a,[string]$b,[string]$kind,[switch]$Automa
   $script:filter=$session;$script:filterLast='';$script:filterProofShown=$false
   $script:autoShieldSession=[bool]$Automatic;$script:autoStartAttempted=$true
   $session.Start();$script:armed=$true
+  Refresh-ShieldUi
   $test.Clear()
   State '正在檢查過濾驅動及指定鍵盤…'
 }
@@ -3641,6 +3691,11 @@ function Try-AutoShield{
   catch{State "自動屏蔽未啟用：$($_.Exception.Message)";Show-Window;Queue-KeyboardNotice ([pscustomobject]@{Title='自動屏蔽未啟用';Detail=$_.Exception.Message;IsFailure=$true})}
 }
 $bArm.Add_Click({
+  # An active or stopping session is not an activation error. Keep its actual state.
+  if($script:filter){
+    State ([string]$script:filter.Status);Refresh-ShieldUi;return
+  }
+  if($script:scanTask){State '正在掃描裝置，完成後再啟用。';Refresh-ShieldUi;return}
   try{
     if(!$in.SelectedItem -or !$ex.SelectedItem){throw '請先選擇兩個鍵盤。'}
     if([string]::IsNullOrWhiteSpace($test.Text)){throw '請使用外接鍵盤在測試欄輸入幾個字。'}
@@ -3667,8 +3722,9 @@ $startup.Add_CheckedChanged({
 })
 $bStop.Add_Click({Pause-UI -All})
 $mStop.Add_Click({Pause-UI -All})
+$mShieldOnly.Add_Click({Pause-UI;Refresh-ShieldUi})
 $bHide.Add_Click({$f.Hide()})
-$mOpen.Add_Click({Show-Window})
+$mOpen.Add_Click({Show-Window;Refresh-ShieldUi;if($script:filter){State ([string]$script:filter.Status)}})
 $mBackups.Add_Click({
   try{
     $backupFolder=Join-Path $dir 'settings-backups'

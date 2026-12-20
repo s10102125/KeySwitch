@@ -14,7 +14,7 @@ foreach ($file in $scripts) {
     }, $true)
     foreach ($match in $literalMatches) { $null = [regex]::new($match.Right.Value) }
     if ($file.Name -eq 'KeySwitch.ps1') {
-        foreach ($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Auto-ShieldDecision')) {
+        foreach ($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Auto-ShieldDecision','Shield-UiDecision')) {
             $fn = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $true)
             if (!$fn) { throw "Missing function $name" }
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -38,12 +38,38 @@ foreach ($file in $scripts) {
         $approved.AutoShield=$false
         if((Auto-ShieldDecision $approved $false $false $false $true) -ne 'Off'){throw 'Auto shielding is not opt-in'}
         Write-Host 'Automatic shielding exact-pair approval, pause, crash, recovery and readiness gates passed.'
+        if((Shield-UiDecision $false $false $false $false $false $false $false $true '') -ne 'Ready' -or
+           (Shield-UiDecision $false $false $false $false $false $false $true $true '') -ne 'Scanning' -or
+           (Shield-UiDecision $false $false $false $false $false $false $false $false '') -ne 'Unavailable' -or
+           (Shield-UiDecision $true $true $false $false $false $false $false $true '正在確認') -ne 'Checking' -or
+           (Shield-UiDecision $true $true $false $false $false $false $false $true '等候指定外接鍵盤・內建鍵盤未屏蔽') -ne 'Waiting' -or
+           (Shield-UiDecision $true $true $false $true $false $false $false $true '') -ne 'Proof' -or
+           (Shield-UiDecision $true $true $false $true $true $false $false $true '') -ne 'Proof' -or
+           (Shield-UiDecision $true $true $false $false $true $false $false $true '') -ne 'Blocked' -or
+           (Shield-UiDecision $true $true $true $false $true $false $false $true '') -ne 'Stopping' -or
+           (Shield-UiDecision $true $false $false $false $false $false $false $true '') -ne 'Stopping' -or
+           (Shield-UiDecision $true $true $false $false $true $true $false $true '') -ne 'RecoveryFailed' -or
+           (Shield-UiDecision $false $false $false $false $false $true $false $true '') -ne 'RecoveryFailed'){throw 'Shield UI status or arm eligibility regression'}
+        Write-Host 'Shield UI state: ready, checking, waiting, proof, blocked, stopping and recovery-failure passed.'
+
     }
     Write-Host "Syntax and literal regex checks OK: $($file.Name)"
 }
 
 # Compile the same C# modules used by the real app, but do not call driver APIs.
 Add-Type -Path @((Join-Path $src 'DeviceProbe.cs'), (Join-Path $src 'InterceptionFilter.cs')) -ReferencedAssemblies 'System.dll','System.Core.dll'
+# Observe actual worker stop flags without loading the driver or starting a session.
+$uiPause=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-state-'+[Guid]::NewGuid().ToString('N')+'.flag')
+try{
+    $unstarted=New-Object KeySwitch23.HpInputFilter('unused.dll','ACPI\HPQ8001\test','HID\VID_1234&PID_5678\test','USB',$uiPause)
+    if($unstarted.IsRunning -or $unstarted.IsStopping -or $unstarted.IsBlocked){throw 'Unstarted worker status regression'}
+    Set-Content -LiteralPath $uiPause -Value STOP -Encoding ASCII
+    if(!$unstarted.IsStopping){throw 'Independent emergency marker not reflected in UI state'}
+    Remove-Item -LiteralPath $uiPause -Force
+    $unstarted.RequestStop()
+    if(!$unstarted.IsStopping){throw 'Manual stop not reflected in UI state'}
+}finally{Remove-Item -LiteralPath $uiPause -Force -ErrorAction SilentlyContinue}
+Write-Host 'Worker stop status follows emergency marker and manual stop (no driver loaded).'
 $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }

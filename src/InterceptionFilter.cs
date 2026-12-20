@@ -1,4 +1,4 @@
-﻿// LAYR 4.0.5 beta experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 4.0.6 beta experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -140,6 +140,7 @@ namespace KeySwitch23
         private volatile string status = "準備中";
         private Thread worker;
         public bool IsRunning { get { return running; } }
+        public bool IsStopping { get { return StopRequested(); } }
         public bool IsBlocked { get { return blocked; } }
         public string Status { get { return status; } }
         public HpInputFilter(string dllPath,string builtIn,string external,string kind,string pausePath)
