@@ -1,4 +1,4 @@
-﻿// LAYR 4.0.7 beta experimental: one locally selected HP PS/2 keyboard only.
+﻿// LAYR 4.0.8 beta experimental: one locally selected HP PS/2 keyboard only.
 // Uses the public Interception 1.0.1 API. No key contents are logged or saved.
 using System;
 using System.Collections.Generic;
@@ -82,20 +82,27 @@ namespace KeySwitch23
             UpSeen=true;return down.Remove(identity);
         }
     }
-    // A missed proof may not silently re-arm: the user requests a new bounded attempt.
-    public sealed class ProofRetryGate {
-        private volatile bool required;
-        private int requested;
-        public bool Required {get{return required;}}
-        public void Reset(){required=false;Interlocked.Exchange(ref requested,0);}
-        public void WaitForRetry(){Interlocked.Exchange(ref requested,0);required=true;}
-        public bool RequestRetry(){
-            if(!required)return false;
-            Interlocked.Exchange(ref requested,1);return true;
+    // An idle keyboard cannot supply physical evidence. Continue conditional monitoring
+    // without requiring a test key, and never count a zero readback as confirmed.
+    public sealed class AutomaticProof {
+        private readonly PhysicalProof physical=new PhysicalProof();
+        private bool packetConfirmed;
+        public bool Confirmed {get;private set;}
+        public void Reset(){physical.Reset();packetConfirmed=false;Confirmed=false;}
+        public string ObserveMask(ushort mask){
+            string state=HpInputFilter.ClassifyFilterMask(mask);
+            if(state=="partial"){Confirmed=false;return state;}
+            Confirmed=state=="confirmed"||packetConfirmed;
+            return Confirmed?"confirmed":"proof";
         }
-        public bool ConsumeRetry(){
-            if(!required||Interlocked.Exchange(ref requested,0)==0)return false;
-            required=false;return true;
+        public bool ObservePacket(int code,int state,bool safe){
+            if(!safe)return false;
+            if(!packetConfirmed&&physical.Observe(code,state)){packetConfirmed=true;Confirmed=true;physical.Reset();}
+            return Confirmed;
+        }
+        // Per-observation safety bound, not an idle-keyboard countdown.
+        public static bool Safe(bool selected,bool fresh,bool connected,bool target,bool stopped,bool unchanged){
+            return selected&&fresh&&connected&&target&&!stopped&&unchanged;
         }
     }
     public sealed class HpInputFilter
@@ -105,24 +112,6 @@ namespace KeySwitch23
         private string[] bluetoothHardware = new string[0];
         private volatile bool stop, running, blocked;
         private volatile bool awaitingProof;
-        private readonly ProofRetryGate proofGate=new ProofRetryGate();
-        private int proofGeneration, deferGeneration;
-        private long proofEndsAt;
-        public const int ProofWindowSeconds=30;
-        public bool ProofRetryRequired {get{return proofGate.Required;}}
-        public int ProofGeneration {get{return Interlocked.CompareExchange(ref proofGeneration,0,0);}}
-        public int ProofSecondsRemaining {
-            get {
-                if(!awaitingProof)return 0;
-                long ticks=Interlocked.Read(ref proofEndsAt)-Stopwatch.GetTimestamp();
-                return (int)Math.Max(0,Math.Min(ProofWindowSeconds,Math.Ceiling((double)ticks/Stopwatch.Frequency)));
-            }
-        }
-        public bool RequestProofRetry(){return running&&!StopRequested()&&!releaseFailed&&proofGate.RequestRetry();}
-        public bool RequestProofDefer(){
-            if(!running||!awaitingProof||StopRequested())return false;
-            Interlocked.Exchange(ref deferGeneration,ProofGeneration);return true;
-        }
         private bool recoveryPending, externalConnected, externalSeen;
         private ConnectionNoticeTracker notices=new ConnectionNoticeTracker();
         private volatile bool powerPause,releaseFailed;
@@ -139,7 +128,7 @@ namespace KeySwitch23
             return new RecoveryNotification(serial,title,reason=="check-retry"?"已解除屏蔽；等待新一輪安全確認。":"LAYR 已解除內建鍵盤輸入屏蔽。");
         }
         public static RecoveryNotification ProtectionMessage(int serial,string kind){
-            return kind=="reconnected"?new RecoveryNotification(serial,"外接鍵盤已重新連線","已重新確認內建鍵盤屏蔽。"):new RecoveryNotification(serial,"內建鍵盤屏蔽已啟用","已確認屏蔽；請確認外接鍵盤正常。");
+            return kind=="reconnected"?new RecoveryNotification(serial,"外接鍵盤已重新連線","已重新確認內建鍵盤屏蔽。"):new RecoveryNotification(serial,"內建鍵盤屏蔽已啟用","已取得屏蔽證據；可繼續使用外接鍵盤。");
         }
         public static RecoveryNotification SessionEndMessage(int serial,string reason,string error){
             if(reason=="auto-error")return new RecoveryNotification(serial,"屏蔽未啟用或已停止",String.IsNullOrEmpty(error)?"請檢查 LAYR 狀態後重新啟用。":error,true);
@@ -193,7 +182,7 @@ namespace KeySwitch23
         public void Start()
         {
             if(running)throw new InvalidOperationException("已經執行中。");
-            stop=false;powerPause=false;releaseFailed=false;proofGate.Reset();Interlocked.Exchange(ref deferGeneration,0);Interlocked.Exchange(ref proofEndsAt,0);notices=new ConnectionNoticeTracker();running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notifications.Clear();noticeSerial=0;
+            stop=false;powerPause=false;releaseFailed=false;notices=new ConnectionNoticeTracker();running=true;recoveryPending=false;externalConnected=false;externalSeen=false;notifications.Clear();noticeSerial=0;
             // The system power event reaches a C# callback even if the WinForms timer is busy.
             try{Microsoft.Win32.SystemEvents.PowerModeChanged+=OnPowerMode;powerSubscribed=true;}catch{powerSubscribed=false;}
             try{worker=new Thread(Run);worker.IsBackground=true;worker.Name="KeySwitch HP keyboard filter";worker.Start();}
@@ -286,15 +275,11 @@ namespace KeySwitch23
             return mask==0?"proof":(mask&0x000f)==0x000f?"confirmed":"partial";
         }
         public static bool RequiresDefinedMaskRetry(ushort mask){return ClassifyFilterMask(mask)!="confirmed";}
-        public static string ProofTimeoutMessage(ushort allMask,ushort definedMask,PhysicalProof proof){
-            return String.Format("屏蔽驗證逾時：ALL=0x{0:X4}、有效遮罩=0x{1:X4}；{2}。已要求解除屏蔽。",
-                allMask,definedMask,proof.Packets==0?"未收到內建鍵盤訊號":proof.DownSeen&&!proof.UpSeen?"收到按下訊號但未收到放開":!proof.DownSeen&&proof.UpSeen?"收到放開訊號但未收到按下":"未收到相符的內建按下／放開訊號");
-        }
         void Release(Api api,ref IntPtr context,ref int target)
         {
             notices.Uncertain();
             bool wasProtected=blocked||awaitingProof;
-            blocked=false;awaitingProof=false;Interlocked.Exchange(ref proofEndsAt,0);
+            blocked=false;awaitingProof=false;
             if(context==IntPtr.Zero)return;
             try {
               try {
@@ -336,14 +321,13 @@ namespace KeySwitch23
                 api=new Api(dll);
                 stroke=Marshal.AllocHGlobal(32);
                 var watch=Stopwatch.StartNew();
-                long lastSafe=-10000,nextProbe=0,started=0,proofDeadline=0,nextMaskCheck=0,lastProofPrompt=-10000;
+                long lastSafe=-10000,nextProbe=0,started=0,nextMaskCheck=0;
                 long previousWall=DateTime.UtcNow.Ticks;
                 int revision=Interlocked.CompareExchange(ref deviceRevision,0,0);
                 int topology=Interlocked.CompareExchange(ref topologyRevision,0,0);
                 bool refresh=false,probeExpired=false;
                 bool valid=false,obsolete=false;
-                var proof=new PhysicalProof();
-                ushort firstReadback=0,definedReadback=0;
+                var proof=new AutomaticProof();
                 Task<KeySwitch22.KeyboardInfo[]> pending=null;
                 while(!StopRequested())
                 {
@@ -354,28 +338,10 @@ namespace KeySwitch23
                         break;
                     }
                     previousWall=wall;
-                    int deferredGen=Interlocked.Exchange(ref deferGeneration,0);
-                    bool deferred=deferredGen>0&&deferredGen==ProofGeneration;
-                    if(deferred||(awaitingProof&&proofDeadline>0&&now>=proofDeadline)){
-                        string detail=deferred?"已選擇稍後驗證。":ProofTimeoutMessage(firstReadback,definedReadback,proof);
-                        // Fail open: fully release first. A release failure remains terminal.
-                        Release(api,ref context,ref target);
-                        proof.Reset();proofDeadline=0;recoveryPending=false;notices.Disconnected();
-                        proofGate.WaitForRetry();valid=false;lastSafe=-10000;nextProbe=now;obsolete=pending!=null;
-                        status="等待重新驗證・內建鍵盤已解除屏蔽";
-                        notifications.Publish(new RecoveryNotification(++noticeSerial,"等待重新驗證",
-                            "已解除屏蔽；點「重新驗證」後按內建 A 鍵。"+detail));
-                        continue;
-                    }
-                    if(proofGate.ConsumeRetry()){
-                        // Require a fresh selected-device observation before a new context.
-                        valid=false;lastSafe=-10000;obsolete=pending!=null;refresh=true;nextProbe=now;
-                        status="正在重新確認裝置・等候驗證…";
-                    }
                     int currentRevision=Interlocked.CompareExchange(ref deviceRevision,0,0);
                     if(currentRevision!=revision){
                         revision=currentRevision;
-                        valid=false;obsolete=pending!=null;proof.Reset();proofDeadline=0;
+                        valid=false;obsolete=pending!=null;proof.Reset();
                         Release(api,ref context,ref target);
                         lastSafe=-10000;nextProbe=now+180;
                         status="裝置已變更・正在安全確認外接鍵盤…";
@@ -396,14 +362,14 @@ namespace KeySwitch23
                                 if(pending.IsFaulted){var ignored=pending.Exception;}
                                 valid=false;lastSafe=-10000;
                                 Release(api,ref context,ref target);PublishRecovery("check-retry");
-                                proof.Reset();proofDeadline=0;nextProbe=watch.ElapsedMilliseconds+700;
+                                proof.Reset();nextProbe=watch.ElapsedMilliseconds+700;
                                 status="裝置確認暫時失敗・已解除屏蔽，等待重試";
                             }else{
                                 valid=ValidSnapshot(pending.Result);
                                 if(valid)lastSafe=started;
                                 if(context!=IntPtr.Zero&&(!valid||!StillTarget(api,context,target))){
                                     if(valid)throw new InvalidOperationException("內建鍵盤驅動識別已變更，已停止屏蔽。");
-                                    Release(api,ref context,ref target);proof.Reset();proofDeadline=0;
+                                    Release(api,ref context,ref target);proof.Reset();
                                 }
                                 if(recoveryPending)PublishRecovery(valid||externalConnected?"device-check":externalKind=="USB"?(!externalSeen?"usb-missing":"device-check"):"bluetooth-unconfirmed");
                                 nextProbe=watch.ElapsedMilliseconds+(valid?700:1000);
@@ -415,19 +381,19 @@ namespace KeySwitch23
                     if(pending!=null && !probeExpired && now-started>1500){
                         probeExpired=true;obsolete=true;valid=false;lastSafe=-10000;
                         Release(api,ref context,ref target);PublishRecovery("check-retry");
-                        proof.Reset();proofDeadline=0;nextProbe=now+700;
+                        proof.Reset();nextProbe=now+700;
                         status="裝置查詢逾時・已解除屏蔽，等待安全重試";
                         // Wait for the single pending scan; never spawn unbounded retries.
                     }
                     if(context!=IntPtr.Zero && !LiveBluetooth()){
-                        valid=false;Release(api,ref context,ref target);PublishRecovery("bluetooth-unconfirmed");proof.Reset();proofDeadline=0;lastSafe=-10000;nextProbe=now;
+                        valid=false;Release(api,ref context,ref target);PublishRecovery("bluetooth-unconfirmed");proof.Reset();lastSafe=-10000;nextProbe=now;
                     }
                     if(context!=IntPtr.Zero && (!valid||!ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100))){
                         Release(api,ref context,ref target);
-                        proof.Reset();proofDeadline=0;
+                        proof.Reset();
                         if(valid){valid=false;lastSafe=-10000;PublishRecovery("check-retry");nextProbe=now;status="裝置觀察逾期・已解除屏蔽，等待重新確認";}
                     }
-                    if(!proofGate.Required && valid && !refresh && pending==null && LiveBluetooth() && context==IntPtr.Zero && ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,1000)){
+                    if(valid && !refresh && pending==null && LiveBluetooth() && context==IntPtr.Zero && ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,1000)){
                         status="正在確認 HP 內建鍵盤和指定外接鍵盤…";
                         context=api.Create();
                         if(context==IntPtr.Zero)throw new InvalidOperationException("Interception 驅動未載入、被阻擋或已被其他程式使用。");
@@ -455,7 +421,6 @@ namespace KeySwitch23
                         Api.Predicate only=delegate(int d){return d==chosen?1:0;};
                         api.SetFilter(context,only,0xffff);
                         ushort first=api.GetFilter(context,target),accepted=first;
-                        firstReadback=first;definedReadback=first;
                         // Zero is uncertainty, not success. Try the defined keyboard filter bits
                         // once after clearing, while both selected devices are still verified.
                         if(RequiresDefinedMaskRetry(first)){
@@ -468,7 +433,7 @@ namespace KeySwitch23
                                 Release(api,ref context,ref target);valid=false;lastSafe=-10000;nextProbe=now;continue;
                             }
                             api.SetFilter(context,only,0x007f);
-                            accepted=api.GetFilter(context,target);definedReadback=accepted;
+                            accepted=api.GetFilter(context,target);
                             if(ClassifyFilterMask(accepted)=="partial"||(first!=0&&accepted==0))throw new InvalidOperationException(
                                 String.Format("驅動拒絕完整屏蔽：ALL=0x{0:X4}，有效遮罩=0x{1:X4}。",first,accepted));
                         }
@@ -480,84 +445,77 @@ namespace KeySwitch23
                         if(Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision)continue;
                         if(Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology){Release(api,ref context,ref target);valid=false;lastSafe=-10000;nextProbe=now;continue;}
                         proof.Reset();
-                        if(accepted==0){
-                            // A context must prove itself, even after a previous context worked.
-                            // Never leave an unverified filter running indefinitely.
-                            blocked=false;
-                            Interlocked.Exchange(ref deferGeneration,0);
-                            Interlocked.Increment(ref proofGeneration);
-                            Interlocked.Exchange(ref proofEndsAt,Stopwatch.GetTimestamp()+ProofWindowSeconds*Stopwatch.Frequency);
-                            proofDeadline=watch.ElapsedMilliseconds+ProofWindowSeconds*1000;nextMaskCheck=watch.ElapsedMilliseconds+500;
-                            awaitingProof=true;
-                            status="下一步：請按下並放開筆電內建 A 鍵（尚未確認屏蔽）";
-                            if(watch.ElapsedMilliseconds-lastProofPrompt>=5000){
-                                notifications.Publish(new RecoveryNotification(++noticeSerial,"請驗證內建鍵盤","30 秒內按下並放開筆電內建 A 鍵。不要使用外接鍵盤。"));
-                                lastProofPrompt=watch.ElapsedMilliseconds;
-                            }
-                        }else{
-                            awaitingProof=false;blocked=true;proofDeadline=0;recoveryPending=false;
+                        nextMaskCheck=watch.ElapsedMilliseconds+500;
+                        blocked=proof.ObserveMask(accepted)=="confirmed";
+                        awaitingProof=!blocked;
+                        if(blocked){
+                            recoveryPending=false;
                             status=String.Format("外接鍵盤已確認連接・HP 內建鍵盤屏蔽中 (0x{0:X4})",accepted);
                             PublishProtection(watch.ElapsedMilliseconds);
+                        }else{
+                            status="自動確認中・已辨識指定鍵盤，尚無屏蔽證據；不需按鍵";
                         }
                     }
                     if(blocked&&valid&&ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100)){
                         PublishProtection(watch.ElapsedMilliseconds);
                     }
                     if(context!=IntPtr.Zero){
-                        if(awaitingProof&&watch.ElapsedMilliseconds>=nextMaskCheck){
+                        if(watch.ElapsedMilliseconds>=nextMaskCheck){
                             nextMaskCheck=watch.ElapsedMilliseconds+500;
-                            // Some drivers reflect the newly applied filter only later. Verify
-                            // fresh device identity, live connection and all other mask states.
-                            if(valid&&ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100)&&
-                               LiveBluetooth()&&!StopRequested()&&StillTarget(api,context,target)&&
+                            // Continue checking on an idle keyboard too. If evidence is absent,
+                            // report pending, not success; do not repeatedly tear down on silence.
+                            if(AutomaticProof.Safe(valid,ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100),
+                               LiveBluetooth(),StillTarget(api,context,target),StopRequested(),
                                Interlocked.CompareExchange(ref deviceRevision,0,0)==revision&&
-                               Interlocked.CompareExchange(ref topologyRevision,0,0)==topology){
+                               Interlocked.CompareExchange(ref topologyRevision,0,0)==topology)){
                                 ushort readback=api.GetFilter(context,target);
-                                string state=ClassifyFilterMask(readback);
-                                if(state=="partial")throw new InvalidOperationException("驅動延遲回讀只有部分屏蔽遮罩，已停止。");
-                                if(state=="confirmed"){
-                                    for(int other=1;other<=10;other++)if(other!=target&&api.GetFilter(context,other)!=0)
-                                        throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
-                                    awaitingProof=false;blocked=true;proofDeadline=0;proof.Reset();recoveryPending=false;
+                                for(int other=1;other<=10;other++)if(other!=target&&api.GetFilter(context,other)!=0)
+                                    throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
+                                string state=proof.ObserveMask(readback);
+                                if(state=="partial")throw new InvalidOperationException("驅動只有部分屏蔽遮罩，已停止。");
+                                if(state=="confirmed"&&!blocked){
+                                    awaitingProof=false;blocked=true;recoveryPending=false;
                                     status=String.Format("外接鍵盤已確認連接・HP 內建鍵盤屏蔽已確認 (0x{0:X4})",readback);
                                     PublishProtection(watch.ElapsedMilliseconds);
+                                }else if(state=="proof"&&blocked){
+                                    blocked=false;awaitingProof=true;notices.Uncertain();
+                                    status="自動確認中・驅動回讀暫未確認；不需按鍵";
                                 }
+                            }else{
+                                // No fresh safety evidence: release immediately, then rescan.
+                                Release(api,ref context,ref target);proof.Reset();valid=false;lastSafe=-10000;
+                                PublishRecovery("check-retry");obsolete=pending!=null;nextProbe=watch.ElapsedMilliseconds;continue;
                             }
                         }
                         int d=api.Wait(context,40);
                         if(d>=1&&d<=20){
                             int n=api.Receive(context,d,stroke,1);
                             if(n>0){
-                                bool changed=Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision;
+                                bool changed=Interlocked.CompareExchange(ref deviceRevision,0,0)!=revision||Interlocked.CompareExchange(ref topologyRevision,0,0)!=topology;
                                 bool verified=(d==target&&StillTarget(api,context,d));
-                                if(!verified||StopRequested()||changed||!LiveBluetooth()){
+                                if(!AutomaticProof.Safe(valid,ConnectionNoticeTracker.FreshObservation(lastSafe,watch.ElapsedMilliseconds,2100),LiveBluetooth(),verified,StopRequested(),!changed)){
                                     // Forward everything not positively identified as the chosen keyboard.
                                     if(api.Send(context,d,stroke,1)!=1)
                                         throw new InvalidOperationException("驅動無法轉發非目標封包。");
                                     if(d==target&&!verified)throw new InvalidOperationException("內建鍵盤識別已變更，已停止。");
                                 }else if(awaitingProof){
-                                    // The already verified HP target must supply an exact physical
-                                    // down/up pair, including the same extended-key identity.
+                                    // A naturally occurring physical pair proves this context.
+                                    // No injected keys, special test key, or user interaction.
                                     int code=(ushort)Marshal.ReadInt16(stroke,0);
                                     int state=(ushort)Marshal.ReadInt16(stroke,2);
-                                    bool hadDown=proof.DownSeen;
-                                    if(proof.Observe(code,state)){
+                                    if(proof.ObservePacket(code,state,true)){
                                         for(int other=1;other<=10;other++)if(other!=target&&api.GetFilter(context,other)!=0)
                                             throw new InvalidOperationException("偵測到其他鍵盤過濾設定，已停止。");
-                                        proof.Reset();proofDeadline=0;awaitingProof=false;
-                                        blocked=true;recoveryPending=false;
-                                        status="外接鍵盤已確認連接・已驗證內建鍵盤實際輸入屏蔽";
+                                        awaitingProof=false;blocked=true;recoveryPending=false;
+                                        status="外接鍵盤已確認連接・已自動確認內建鍵盤實際輸入屏蔽";
                                         PublishProtection(watch.ElapsedMilliseconds);
-                                    }else if(!hadDown&&proof.DownSeen){
-                                        status="驗證中・已收到筆電內建鍵盤按下，請放開同一顆鍵";
                                     }
                                 }
                                 // Positively identified internal packets are discarded in memory.
                             }
                         }
                     }else{
-                        if(proofGate.Required)status=valid?"等待重新驗證・點「重新驗證」即可；內建鍵盤已解除屏蔽":"等待重新驗證・接上指定外接鍵盤後點「重新驗證」";
-                        else if(!valid && pending==null)status="等候指定外接鍵盤・內建鍵盤未屏蔽";
+                        if(!valid && pending==null)status="等候指定外接鍵盤・內建鍵盤未屏蔽";
                         Thread.Sleep(40);
                     }
                 }
@@ -586,7 +544,7 @@ namespace KeySwitch23
                     else if(!published&&(reason=="pause"||reason=="power"))notifications.Publish(SessionEndMessage(++noticeSerial,reason,""));
                 }
                 if(stroke!=IntPtr.Zero)Marshal.FreeHGlobal(stroke);
-                UnsubscribePower();blocked=false;awaitingProof=false;proofGate.Reset();Interlocked.Exchange(ref proofEndsAt,0);running=false;
+                UnsubscribePower();blocked=false;awaitingProof=false;running=false;
             }
         }
 

@@ -50,10 +50,7 @@ foreach ($file in $scripts) {
            (Shield-UiDecision $true $false $false $false $false $false $false $true '') -ne 'Stopping' -or
            (Shield-UiDecision $true $true $false $false $true $true $false $true '') -ne 'RecoveryFailed' -or
            (Shield-UiDecision $false $false $false $false $false $true $false $true '') -ne 'RecoveryFailed'){throw 'Shield UI status or arm eligibility regression'}
-        if((Shield-UiDecision $true $true $false $false $false $false $false $true 'expired' $true) -ne 'ProofRetry' -or
-           (Shield-UiDecision $true $true $true $false $false $false $false $true 'expired' $true) -ne 'Stopping' -or
-           (Shield-UiDecision $true $true $false $false $false $true $false $true 'expired' $true) -ne 'RecoveryFailed'){throw 'Proof retry UI safety regression'}
-        Write-Host 'Shield UI state: ready, checking, waiting, proof, blocked, stopping, recovery-failure and proof retry passed.'
+        Write-Host 'Shield UI state: ready, checking, waiting, automatic proof, blocked, stopping and recovery-failure passed.'
 
     }
     Write-Host "Syntax and literal regex checks OK: $($file.Name)"
@@ -73,19 +70,58 @@ try{
     if(!$unstarted.IsStopping){throw 'Manual stop not reflected in UI state'}
 }finally{Remove-Item -LiteralPath $uiPause -Force -ErrorAction SilentlyContinue}
 Write-Host 'Worker stop status follows emergency marker and manual stop (no driver loaded).'
-# A timed-out or deferred attempt must remain waiting until an explicit retry is consumed.
-$proofGate=New-Object KeySwitch23.ProofRetryGate
-if($proofGate.Required -or $proofGate.RequestRetry() -or $proofGate.ConsumeRetry()){throw 'Uninitialized proof retry gate accepted request'}
-$proofGate.WaitForRetry()
-if(!$proofGate.Required -or $proofGate.ConsumeRetry()){throw 'Missed proof auto-rearmed without user'}
-if(!$proofGate.RequestRetry() -or !$proofGate.Required -or !$proofGate.ConsumeRetry() -or $proofGate.Required -or $proofGate.ConsumeRetry()){throw 'Proof retry was not exactly once'}
-$proofGate.WaitForRetry()
-[void]$proofGate.RequestRetry()
-$proofGate.Reset()
-if($proofGate.Required -or $proofGate.ConsumeRetry()){throw 'Previous-session proof retry was retained'}
-if($unstarted.ProofRetryRequired -or $unstarted.ProofSecondsRemaining -ne 0 -or $unstarted.RequestProofRetry() -or $unstarted.RequestProofDefer()){throw 'Inactive worker accepted validation action'}
-Write-Host 'Bounded proof retry gate: no silent rearm, one explicit retry, reset and inactive worker guards passed (no driver loaded).'
+# Zero readback cannot be called confirmed. Repeated idle observations do not
+# require a user action; later readback or a natural physical pair confirms.
+$autoProof=New-Object KeySwitch23.AutomaticProof
+for($i=0;$i -lt 1000;$i++){
+    if($autoProof.ObserveMask(0) -ne 'proof' -or $autoProof.Confirmed){throw 'Idle verification incorrectly confirmed'}
+}
+if($autoProof.ObserveMask(127) -ne 'confirmed' -or !$autoProof.Confirmed){throw 'Delayed readback did not confirm automatically'}
+if($autoProof.ObserveMask(0) -ne 'proof' -or $autoProof.Confirmed){throw 'Lost mask was incorrectly confirmed'}
+if($autoProof.ObservePacket(30,0,$false) -or $autoProof.ObservePacket(30,1,$true)){throw 'Unverified packet accepted'}
+if($autoProof.ObservePacket(48,0,$true) -or !$autoProof.ObservePacket(48,1,$true) -or $autoProof.ObserveMask(0) -ne 'confirmed'){throw 'Natural physical confirmation failed'}
+if($autoProof.ObserveMask(7) -ne 'partial' -or $autoProof.Confirmed){throw 'Partial mask was incorrectly accepted'}
+$autoProof.Reset()
+if($autoProof.Confirmed -or $autoProof.ObserveMask(0) -ne 'proof' -or $autoProof.ObservePacket(48,1,$true)){throw 'New context retained previous proof'}
+for($i=0;$i -lt 64;$i++){
+    $actual=[KeySwitch23.AutomaticProof]::Safe([bool]($i -band 1),[bool]($i -band 2),[bool]($i -band 4),[bool]($i -band 8),[bool]($i -band 16),[bool]($i -band 32))
+    if($actual -ne ($i -eq 47)){throw "Continuous automatic safety gate regression: $i"}
+}
+Write-Host 'Automatic verification: idle, delayed readback, natural input, no false success, partial-mask rejection, context reset and all 64 safety combinations passed (no driver loaded).'
 $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
+if($code -match 'ProofGuide|ProofRetry|請按下並放開筆電內建 A|\$test\.Text'){throw 'Manual shielding test UI was reintroduced'}
+# Run production shield UI rendering with real WinForms controls and a synthetic worker.
+Add-Type -AssemblyName System.Windows.Forms
+& {
+    $tokens=$null;$errors=$null
+    $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
+    foreach($name in @('Shield-UiDecision','Read-ShieldUiState','Refresh-ShieldUi')){
+        $fn=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+    }
+    $script:cfg=[pscustomobject]@{Language='zh-TW'}
+    $script:scanTask=$null;$script:probeReady=$true;$script:filterRecoveryFailed=$false
+    $bArm=New-Object Windows.Forms.Button;$nextStep=New-Object Windows.Forms.Label;$shieldBadge=New-Object Windows.Forms.Label
+    $autoShield=New-Object Windows.Forms.CheckBox
+    $in=[pscustomobject]@{SelectedItem='internal'};$ex=[pscustomobject]@{SelectedItem='external'}
+    try{
+        $script:filter=$null;Refresh-ShieldUi
+        if(!$bArm.Enabled -or $nextStep.Text -notmatch '不需要打字測試'){throw 'Ready UI still requires typing'}
+        $script:filter=[pscustomobject]@{IsRunning=$true;IsStopping=$false;IsAwaitingProof=$true;IsBlocked=$false;ReleaseFailed=$false;Status='自動確認中'}
+        Refresh-ShieldUi
+        if($bArm.Enabled -or $shieldBadge.Text -notmatch '尚未確認' -or $nextStep.Text -notmatch '不需操作'){throw 'Pending UI incorrectly reported success or required interaction'}
+        $script:filter.IsAwaitingProof=$false;$script:filter.IsBlocked=$true;Refresh-ShieldUi
+        if($bArm.Enabled -or $shieldBadge.Text -notmatch '已啟用屏蔽'){throw 'Confirmed UI regression'}
+        $script:filter.IsBlocked=$false;$script:filter.Status='等候指定外接鍵盤・內建鍵盤未屏蔽';Refresh-ShieldUi
+        if($bArm.Enabled -or $nextStep.Text -notmatch '不必再按啟用'){throw 'Reconnect UI regression'}
+        $script:filter.IsStopping=$true;Refresh-ShieldUi
+        if($bArm.Enabled -or $nextStep.Text -notmatch '解除屏蔽'){throw 'Stopping UI regression'}
+    }finally{
+        $script:filter=$null;$script:cfg=$null
+        foreach($ctl in @($bArm,$nextStep,$shieldBadge,$autoShield)){$ctl.Dispose()}
+    }
+}
+Write-Host 'Actual shield UI controls: no typing test, passive automatic verification, confirmed, reconnect and stop states passed.'
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.Core.dll'
@@ -204,8 +240,8 @@ if($p.Observe(30,0) -or $p.Observe(30,3) -or !$p.Observe(30,1)){throw 'Extended-
 $p.Reset()
 if($p.Observe(30,0) -or $p.Observe(30,0) -or !$p.Observe(30,1)){throw 'Repeat down proof regression'}
 $p.Reset()
-if($p.Packets -ne 0 -or $p.DownSeen -or $p.UpSeen -or [KeySwitch23.HpInputFilter]::ProofTimeoutMessage(0,0,$p) -notmatch '0x0000'){throw 'Proof reset/timeout diagnostics regression'}
-Write-Host 'Zero-mask fallback, bounded physical proof matching and safe timeout diagnostics passed (synthetic values, no driver).'
+if($p.Packets -ne 0 -or $p.DownSeen -or $p.UpSeen){throw 'Proof reset regression'}
+Write-Host 'Zero-mask fallback, bounded physical proof matching and reset passed (synthetic values, no driver).'
 
 
 # Exercise the actual independent recovery functions using disposable paths, no PnP.
