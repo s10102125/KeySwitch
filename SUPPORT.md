@@ -25,4 +25,4 @@
 
 [HP 實機驗收清單](tests/HP-acceptance.md) · [完整說明](src/使用說明.txt) · [版本日誌](CHANGELOG.md)
 
-正式發布前的驗收標準：[RELEASE-READINESS.md](RELEASE-READINESS.md)。4.0.8 維持 Beta，不能視為所有硬體已相容。
+正式發布前的驗收標準：[RELEASE-READINESS.md](RELEASE-READINESS.md)。4.0.9 維持 Beta，不能視為所有硬體已相容。

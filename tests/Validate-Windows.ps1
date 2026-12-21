@@ -92,6 +92,28 @@ $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
 if($code -match 'ProofGuide|ProofRetry|請按下並放開筆電內建 A|\$test\.Text'){throw 'Manual shielding test UI was reintroduced'}
 # Run production shield UI rendering with real WinForms controls and a synthetic worker.
 Add-Type -AssemblyName System.Windows.Forms
+# Real Windows Shell property round trip on a disposable form and shortcut.
+Add-Type -Path (Join-Path $src 'TaskbarIdentity.cs') -ReferencedAssemblies 'System.dll','System.Core.dll'
+[LayrShell.TaskbarIdentity]::ApplyProcess()
+if([LayrShell.TaskbarIdentity]::ReadProcess() -ne [LayrShell.TaskbarIdentity]::AppId){throw 'Process AppUserModelID mismatch'}
+$identityForm=New-Object Windows.Forms.Form
+$identityIcon=Join-Path $src 'KeySwitch.ico'
+$identityShortcut=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-identity-'+[Guid]::NewGuid().ToString('N')+'.lnk')
+try{
+    [LayrShell.TaskbarIdentity]::ApplyWindow($identityForm.Handle,$identityIcon,'notepad.exe')
+    if([LayrShell.TaskbarIdentity]::ReadWindowId($identityForm.Handle) -ne [LayrShell.TaskbarIdentity]::AppId -or [LayrShell.TaskbarIdentity]::ReadWindowIcon($identityForm.Handle) -ne ($identityIcon+',0')){throw 'Window AppUserModelID or icon mismatch'}
+    $identityShell=New-Object -ComObject WScript.Shell
+    $identityLink=$identityShell.CreateShortcut($identityShortcut)
+    $identityLink.TargetPath=Join-Path $env:SystemRoot 'System32\notepad.exe'
+    $identityLink.IconLocation=$identityIcon+',0';$identityLink.Save()
+    [LayrShell.TaskbarIdentity]::ApplyShortcut($identityShortcut)
+    if([LayrShell.TaskbarIdentity]::ReadShortcut($identityShortcut) -ne [LayrShell.TaskbarIdentity]::AppId){throw 'Shortcut AppUserModelID mismatch'}
+    [LayrShell.TaskbarIdentity]::ClearWindow($identityForm.Handle)
+    if([LayrShell.TaskbarIdentity]::ReadWindowId($identityForm.Handle)){throw 'Window identity cleanup failed'}
+}finally{
+    $identityForm.Dispose();Remove-Item -LiteralPath $identityShortcut -Force -ErrorAction SilentlyContinue
+}
+Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaunch icon properties verified (no taskbar pin modification).'
 & {
     $tokens=$null;$errors=$null
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
@@ -607,7 +629,30 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if($pairMenu.Items.Count -ne 2){throw 'Capture modes menu missing'}
 
       $toast=New-Object KeySwitch21.ScreenshotToast
-      try{if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}}finally{$toast.Dispose()}
+      try{
+          if($toast.ClientSize.Width -lt 320 -or $toast.Controls.Count -lt 5){throw 'Screenshot toast layout failure'}
+          $script:toastOpened=0;$script:toastRecovered=0
+          $openAction=[Action]{$script:toastOpened++};$recoverAction=[Action]{$script:toastRecovered++}
+          $toast.PresentStatus('鍵盤切換','已確認','成功',$openAction,$null)
+          $openButton=@($toast.Controls | Where-Object {$_.Text -eq '開啟 LAYR'})[0]
+          if(!$openButton.Visible){throw 'Status open action missing'}
+          $openButton.PerformClick()
+          if($script:toastOpened -ne 1 -or $script:toastRecovered -ne 0){throw 'Status open action did not route'}
+          $toast.PresentStatus('鍵盤切換','恢復未確認','警告',$openAction,$recoverAction)
+          $recoverButton=@($toast.Controls | Where-Object {$_.Text -eq '恢復內建鍵盤'})[0]
+          if(!$recoverButton.Visible){throw 'Status recovery action missing'}
+          $recoverButton.PerformClick()
+          if($script:toastRecovered -ne 1 -or $script:toastOpened -ne 1){throw 'Recovery action did not route'}
+          $toast.ActivateRecovery();$toast.ActivatePrimary()
+          if($script:toastRecovered -ne 1 -or $script:toastOpened -ne 1){throw 'Dismissed action survived'}
+          $toast.PresentStatus('鍵盤切換','已確認','成功',$openAction,$null)
+          $toast.ActivatePrimary()
+          if($script:toastOpened -ne 2 -or $script:toastRecovered -ne 1){throw 'Notification body routing failed'}
+          $toast.Present($false,$false,$null,'test',$null)
+          $toast.ActivateRecovery();$toast.ActivatePrimary()
+          if($script:toastRecovered -ne 1 -or $script:toastOpened -ne 2){throw 'Screenshot reused keyboard actions'}
+      }finally{$toast.Dispose()}
+      Write-Host 'Keyboard notice actual open/recover button and body callbacks, one-shot dismissal and screenshot isolation passed.'
       Write-Host 'Screenshot preset and non-activating toast controls verified.'
       if($tabs.TabPages.Count -ne 6 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
       # Search is literal; filtered list mutations target original identities, not row numbers.

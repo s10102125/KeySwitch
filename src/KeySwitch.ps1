@@ -24,12 +24,23 @@ function Notice([string]$message,[string]$kind='Information'){
   Add-Type -AssemblyName System.Windows.Forms
   [Windows.Forms.MessageBox]::Show($message,'LAYR','OK',$kind) | Out-Null
 }
+function Initialize-TaskbarIdentity{
+  try{
+    if(!('LayrShell.TaskbarIdentity' -as [type])){
+      $source=Join-Path $dir 'TaskbarIdentity.cs'
+      if(!(Test-Path -LiteralPath $source) -or ((Get-Item -LiteralPath $source).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Taskbar identity source unavailable'}
+      Add-Type -Path $source -ReferencedAssemblies 'System.dll','System.Core.dll'
+    }
+    return $true
+  }catch{Log "Taskbar identity unavailable: $_";return $false}
+}
 function Start-MenuLinks {
   $root=[Environment]::GetFolderPath('CommonPrograms')
   $folder=Join-Path $root 'KeySwitch'
   New-Item -ItemType Directory -Path $folder -Force | Out-Null
   $shell=New-Object -ComObject WScript.Shell
   $target=Join-Path $dir 'KeySwitch.exe'
+  $identityReady=Initialize-TaskbarIdentity
   foreach($item in @(@('LAYR',''),@('緊急恢復鍵盤','--recover'),@('移除 LAYR','--uninstall'))){
     $link=$shell.CreateShortcut((Join-Path $folder ($item[0]+'.lnk')))
     if(Test-Path -LiteralPath $target){
@@ -40,6 +51,9 @@ function Start-MenuLinks {
       $link.IconLocation=(Join-Path $dir 'KeySwitch.ico')+',0'
     }
     $link.WorkingDirectory=$env:SystemRoot;$link.Save()
+    if($identityReady -and $item[0] -eq 'LAYR'){
+      try{[LayrShell.TaskbarIdentity]::ApplyShortcut((Join-Path $folder 'LAYR.lnk'))}catch{Log "Shortcut identity unavailable: $_"}
+    }
   }
   foreach($entry in @(@('安裝選用鍵盤驅動','DriverSetup.ps1',''),@('移除選用鍵盤驅動','DriverSetup.ps1',' -Remove'))){
     $path=Join-Path $dir $entry[1]
@@ -290,7 +304,7 @@ if($Uninstall){
     }
     if((Test-Path $folder) -and !(Get-ChildItem -LiteralPath $folder -Force)){Remove-Item -LiteralPath $folder -Force}
     Notice '已停止自動切換、移除開機排程與開始功能表捷徑。第三方 Interception 驅動需使用 DriverRemove.cmd 另外移除。'
-    foreach($name in @('KeySwitch.exe','KeySwitch.ico','LAYR-logo.png','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','settings.json','paused.flag','function-paused.flag','filter-session.flag','install-in-progress.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
+    foreach($name in @('KeySwitch.exe','KeySwitch.ico','LAYR-logo.png','KeySwitch.ps1','DeviceProbe.cs','InterceptionFilter.cs','TaskbarIdentity.cs','settings.json','paused.flag','function-paused.flag','filter-session.flag','install-in-progress.flag','activity.log','DriverSetup.ps1','DriverSetup.cmd','DriverRemove.cmd','Emergency-Recover.cmd','Guide.txt')){
       Remove-Item -LiteralPath (Join-Path $dir $name) -Force -ErrorAction SilentlyContinue
     }
     if((Test-Path $dir) -and !(Get-ChildItem -LiteralPath $dir -Force)){Remove-Item -LiteralPath $dir -Force}
@@ -312,6 +326,8 @@ if($WatchPid -gt 0){
   exit
 }
 # UI starts only in an interactive session.
+$script:taskbarIdentityReady=Initialize-TaskbarIdentity
+if($script:taskbarIdentityReady){try{[LayrShell.TaskbarIdentity]::ApplyProcess()}catch{Log "Process taskbar identity unavailable: $_"}}
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -385,7 +401,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.8 Beta | 鍵盤管理'
+$f.Text='LAYR 4.0.9 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(780,614)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -439,7 +455,7 @@ $title=Label 'LAYR' 88 15 475 41
 $title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤切換・自訂快捷鍵' 90 57 365 25
 $sub.ForeColor=$muted
-$ver=Label '4.0.8 Beta' 627 26 125 26
+$ver=Label '4.0.9 Beta' 627 26 125 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 $shieldBadge=Label '屏蔽：準備中' 461 57 295 25
 $shieldBadge.TextAlign='MiddleRight';$shieldBadge.ForeColor=$muted
@@ -495,6 +511,14 @@ $f.AcceptButton=$null
 
 $tip=New-Object Windows.Forms.NotifyIcon
 if(Test-Path (Join-Path $dir 'KeySwitch.ico')){$tip.Icon=New-Object Drawing.Icon((Join-Path $dir 'KeySwitch.ico'))}else{$tip.Icon=[Drawing.SystemIcons]::Application};$f.Icon=$tip.Icon;$tip.Text='LAYR 鍵盤管理';$tip.Visible=$true
+if($script:taskbarIdentityReady){
+  try{
+    $launcher=Join-Path $dir 'KeySwitch.exe'
+    $launchCommand=if(Test-Path -LiteralPath $launcher){'"'+$launcher+'"'}else{'"'+$ps+'" -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+$main+'"'}
+    [LayrShell.TaskbarIdentity]::ApplyWindow($f.Handle,(Join-Path $dir 'KeySwitch.ico'),$launchCommand)
+  }catch{Log "Window taskbar identity unavailable: $_"}
+}
+
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $mOpen=$menu.Items.Add('開啟設定')
 $mGuide=$menu.Items.Add('首次使用引導')
@@ -1030,6 +1054,7 @@ namespace KeySwitch21 {
     string output;
     Bitmap editorImage;
     bool opening;
+    Action openStatus, recoverStatus;
     public ScreenshotToast(){
       FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
       StartPosition=FormStartPosition.Manual;ClientSize=new Size(360,116);AutoScaleMode=AutoScaleMode.Dpi;
@@ -1041,20 +1066,30 @@ namespace KeySwitch21 {
       folder=new Button{Text="開啟資料夾",Location=new Point(17,86),Size=new Size(113,24),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(55,55,58),ForeColor=Color.White};
       folder.FlatAppearance.BorderSize=0;
       edit=new Button{Text="在剪取工具中編輯",Location=new Point(17,86),Size=new Size(142,24),FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(55,55,58),ForeColor=Color.White};
-      edit.FlatAppearance.BorderSize=0; edit.Click+=delegate{OpenEditor();};
+      edit.FlatAppearance.BorderSize=0; edit.Click+=delegate{ActivatePrimary();};
       folder.Location=new Point(167,86);
-      foreach(Control area in new Control[]{this,mark,heading,detail})area.Click+=delegate{OpenEditor();};
+      foreach(Control area in new Control[]{this,mark,heading,detail})area.Click+=delegate{ActivatePrimary();};
       close=new Button{Text="×",Location=new Point(320,4),Size=new Size(32,28),FlatStyle=FlatStyle.Flat,BackColor=BackColor,ForeColor=Color.White};
       close.FlatAppearance.BorderSize=0;
       close.Click+=delegate{Dismiss();};
-      folder.Click+=delegate{try{if(!String.IsNullOrEmpty(output)){string dir=Path.GetDirectoryName(output);if(Directory.Exists(dir))Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+dir+"\"");}}catch{}Dismiss();};
+      folder.Click+=delegate{if(recoverStatus!=null){ActivateRecovery();return;}try{if(!String.IsNullOrEmpty(output)){string dir=Path.GetDirectoryName(output);if(Directory.Exists(dir))Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"\""+dir+"\"");}}catch{}Dismiss();};
       Controls.AddRange(new Control[]{mark,heading,detail,edit,folder,close});
       timer=new System.Windows.Forms.Timer();timer.Tick+=delegate{Dismiss();};
     }
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000000|0x80;return p;}}
     void ClearEditor(){if(editorImage!=null){editorImage.Dispose();editorImage=null;}Cursor=Cursors.Default;mark.Cursor=heading.Cursor=detail.Cursor=Cursors.Default;}
-    public void Dismiss(){timer.Stop();Hide();ClearEditor();}
+    void ClearStatusActions(){openStatus=null;recoverStatus=null;}
+    public void Dismiss(){timer.Stop();Hide();ClearEditor();ClearStatusActions();}
+    public void ActivatePrimary(){
+      Action action=openStatus;
+      if(action!=null){Dismiss();action();return;}
+      OpenEditor();
+    }
+    public void ActivateRecovery(){
+      Action action=recoverStatus;
+      if(action!=null){Dismiss();action();}
+    }
     void OpenEditor(){
       if(editorImage==null||opening)return;
       opening=true;Bitmap snapshot=editorImage;editorImage=null;Dismiss();
@@ -1066,7 +1101,8 @@ namespace KeySwitch21 {
       });
     }
     public void Present(bool ok,bool save,string path,string error,Bitmap image){
-      ClearEditor();
+      ClearEditor();ClearStatusActions();
+      edit.Text="在剪取工具中編輯";folder.Text="開啟資料夾";
       mark.Text="LAYR  /  截圖";
       output=ok&&save?path:null;
       if(ok&&image!=null){try{editorImage=(Bitmap)image.Clone();}catch{}}
@@ -1080,9 +1116,14 @@ namespace KeySwitch21 {
       ShowAtCorner(ok?8000:7500);
     }
     public int BottomOffset {get;set;}
-    public void PresentStatus(string category,string title,string message){
-      ClearEditor();mark.Text="LAYR  /  "+category;output=null;heading.Text=title;detail.Text=message;folder.Visible=false;edit.Visible=false;
-      ClientSize=new Size(360,98);ShowAtCorner(5000);
+    public void PresentStatus(string category,string title,string message){PresentStatus(category,title,message,null,null);}
+    public void PresentStatus(string category,string title,string message,Action open,Action recover){
+      ClearEditor();ClearStatusActions();openStatus=open;recoverStatus=recover;
+      mark.Text="LAYR  /  "+category;output=null;heading.Text=title;detail.Text=message;
+      Cursor=mark.Cursor=heading.Cursor=detail.Cursor=open!=null?Cursors.Hand:Cursors.Default;
+      edit.Text="開啟 LAYR";edit.Visible=open!=null;folder.Text="恢復內建鍵盤";folder.Visible=recover!=null;
+      edit.Location=new Point(17,86);folder.Location=new Point(167,86);
+      ClientSize=new Size(360,open!=null||recover!=null?116:98);ShowAtCorner(recover!=null?12000:8000);
     }
     void ShowAtCorner(int duration){
       Rectangle area=Screen.FromPoint(System.Windows.Forms.Cursor.Position).WorkingArea;
@@ -1712,11 +1753,12 @@ namespace KeySwitch21 {
         feedback.Present(ok,save,LastSavedPath,LastCaptureError,image);
       }catch{} // Notification failure must never turn a successful capture into an error.
     }
-    public static bool ShowDeviceFeedback(string category,string title,string message){
+    public static bool ShowDeviceFeedback(string category,string title,string message){return ShowDeviceFeedback(category,title,message,null,null);}
+    public static bool ShowDeviceFeedback(string category,string title,string message,Action open,Action recover){
       try{
         if(category=="鍵盤切換"){
           if(keyboardFeedback==null||keyboardFeedback.IsDisposed)keyboardFeedback=new ScreenshotToast{BottomOffset=126};
-          keyboardFeedback.PresentStatus(category,title,message);return true;
+          keyboardFeedback.PresentStatus(category,title,message,open,recover);return true;
         }
         if(feedback==null||feedback.IsDisposed)feedback=new ScreenshotToast();
         feedback.PresentStatus(category,title,message);return true;
@@ -3162,7 +3204,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.8 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.9 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3209,7 +3251,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.8 Beta'
+    'LAYR 4.0.9 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3299,7 +3341,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.8'){
+    if($latest -gt [version]'4.0.9'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3555,6 +3597,19 @@ function Queue-KeyboardNotice($notice){
   if($script:filterNoticeQueue.Count -ge 32){[void]$script:filterNoticeQueue.Dequeue()}
   $script:filterNoticeQueue.Enqueue($notice)
 }
+function Open-KeyboardNotice{
+  Show-Window;Refresh-ShieldUi
+  if($script:filter){State ([string]$script:filter.Status)}
+}
+function Recover-KeyboardNotice{
+  # Explicit click only: do not re-arm a failed driver or change shortcut rules.
+  Show-Window
+  Pause-UI
+  Refresh-ShieldUi
+  if($script:filterRecoveryFailed -or ($script:filter -and $script:filter.ReleaseFailed)){
+    State '恢復未確認：請用滑鼠重新開機。'
+  }
+}
 function Show-FilterNotice{
   if($script:filter){foreach($notice in $script:filter.DrainNotifications()){Queue-KeyboardNotice $notice}}
   if(!$script:filterNoticeQueue.Count){return}
@@ -3563,7 +3618,11 @@ function Show-FilterNotice{
   $notice=$script:filterNoticeQueue.Dequeue()
   if(!$notice.IsFailure -and !$script:cfg.ConnectionNotices){return}
   $shown=$false
-  if($script:shotHelper){$shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail)}
+  if($script:shotHelper){
+    $open=[Action]{Open-KeyboardNotice}
+    $recover=if($notice.IsFailure){[Action]{Recover-KeyboardNotice}}else{$null}
+    $shown=[KeySwitch21.HotkeyWindow]::ShowDeviceFeedback('鍵盤切換',$notice.Title,$notice.Detail,$open,$recover)
+  }
   if(!$shown){$icon=if($notice.IsFailure){[Windows.Forms.ToolTipIcon]::Warning}else{[Windows.Forms.ToolTipIcon]::Info};$tip.ShowBalloonTip(5000,$notice.Title,$notice.Detail,$icon)}
   $script:filterNoticeNext=$now+([Diagnostics.Stopwatch]::Frequency*2)
 }
@@ -3796,6 +3855,7 @@ $mProfiles.Add_DropDownOpening({
 })
 $bGuide.Add_Click({Open-GettingStarted});$mGuide.Add_Click({Show-Window;Open-GettingStarted})
 $tip.Add_DoubleClick({Show-Window})
+$tip.Add_BalloonTipClicked({Open-KeyboardNotice})
 $mExit.Add_Click({
   if($script:exitWatch){return}
   Pause-UI -ForExit
@@ -3816,6 +3876,7 @@ $f.Add_FormClosing({
   $timer.Stop()
   if($script:filter){$script:filter.RequestStop();[void]$script:filter.WaitStopped(1000);if($script:closing -or $e.CloseReason -eq 'WindowsShutDown'){Clear-CompletedFilterSession $script:filter}}
   try{With-Lock {Restore-Inner}}catch{Log "Close recovery error: $_"}
+  if($script:taskbarIdentityReady -and $f.IsHandleCreated){try{[LayrShell.TaskbarIdentity]::ClearWindow($f.Handle)}catch{Log "Taskbar cleanup: $_"}}
 })
 try{
   if(Test-Path -LiteralPath $journal){Stop-Auto}

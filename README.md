@@ -14,7 +14,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.0.8 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.0.9 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -141,12 +141,18 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 尚無證據時明確標示「自動監控・尚未確認」，不宣稱成功。裝置失聯、查詢過期、識別不符、其他鍵盤遮罩異常、部分遮罩、睡眠及緊急停止仍會釋放。USB 接收器存在不代表無線鍵盤已開機。
 - 目前僅 HPQ8001，實際 HP Victus 15 驅動行為仍待實機確認。若無法確認屏蔽，你仍可使用系統匣緊急恢復，不必做任何測試。
 
+## 4.0.9 工作列與可操作通知
+
+- 設定 LAYR 的 Windows 工作列識別與原有 Logo，避免被歸類至 PowerShell。若舊 PowerShell 已固定在工作列，不會替你解除釘選；可自行取消舊釘選，再從開始功能表開啟 LAYR。
+- 點鍵盤切換通知或「開啟 LAYR」回到主畫面。異常通知可點「恢復內建鍵盤」，要求安全解除屏蔽而非強制重新啟用；若驅動未確認釋放，需重新開機。截圖通知仍可開啟剪取工具。
+- 自動確認與原有設定保留；Windows Shell 屬性與通知動作有自動化驗證，實機工作列及驅動仍待驗。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.0.8（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.8-beta/LAYR-Setup-v4.0.8-x64.exe) — 單一安裝程式。
-- [v4.0.8 ZIP 備用安裝包](downloads/LAYR-v4.0.8-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.0.9（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.9-beta/LAYR-Setup-v4.0.9-x64.exe) — 單一安裝程式。
+- [v4.0.9 ZIP 備用安裝包](downloads/LAYR-v4.0.9-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -257,6 +263,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.0.9 | 工作列識別、通知點擊開啟與安全恢復（Beta） |
 | 4.0.8 | 自動背景確認、移除強制打字／按鍵測試與倒數、自動安全檢查（Beta） |
 | 4.0.7 | 下一步引導、驗證倒數、錯過驗證安全解除與一鍵重試（Beta） |
 | 4.0.6 | 屏蔽狀態常駐顯示、防止重複啟用、單獨暫停屏蔽（Beta） |

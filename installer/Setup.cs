@@ -8,13 +8,13 @@ using System.Security.Principal;
 [assembly: AssemblyTitle("LAYR Setup")]
 [assembly: AssemblyProduct("LAYR")]
 [assembly: AssemblyDescription("LAYR Windows installer")]
-[assembly: AssemblyVersion("4.0.8.0")]
-[assembly: AssemblyFileVersion("4.0.8.0")]
+[assembly: AssemblyVersion("4.0.9.0")]
+[assembly: AssemblyFileVersion("4.0.9.0")]
 
 internal static class Setup
 {
     static readonly string[] Files = {
-        "Install.ps1","KeySwitch.ps1","DeviceProbe.cs","InterceptionFilter.cs","KeySwitch.ico","LAYR-logo.png",
+        "Install.ps1","KeySwitch.ps1","DeviceProbe.cs","InterceptionFilter.cs","TaskbarIdentity.cs","KeySwitch.ico","LAYR-logo.png",
         "KeySwitch.exe","launcher.sha256","DriverSetup.ps1","DriverSetup.cmd","DriverRemove.cmd",
         "Emergency-Recover.cmd","Guide.txt"
     };
