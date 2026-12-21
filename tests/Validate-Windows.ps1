@@ -80,7 +80,7 @@ if($autoProof.ObserveMask(127) -ne 'confirmed' -or !$autoProof.Confirmed){throw 
 if($autoProof.ObserveMask(0) -ne 'proof' -or $autoProof.Confirmed){throw 'Lost mask was incorrectly confirmed'}
 if($autoProof.ObservePacket(30,0,$false) -or $autoProof.ObservePacket(30,1,$true)){throw 'Unverified packet accepted'}
 if($autoProof.ObservePacket(48,0,$true) -or !$autoProof.ObservePacket(48,1,$true) -or $autoProof.ObserveMask(0) -ne 'confirmed'){throw 'Natural physical confirmation failed'}
-if($autoProof.ObserveMask(7) -ne 'partial' -or $autoProof.Confirmed){throw 'Partial mask was incorrectly accepted'}
+if($autoProof.ObserveMask(7) -ne 'partial' -or $autoProof.Confirmed -or $autoProof.ObserveMask(0) -ne 'proof'){throw 'Partial mask was incorrectly accepted'}
 $autoProof.Reset()
 if($autoProof.Confirmed -or $autoProof.ObserveMask(0) -ne 'proof' -or $autoProof.ObservePacket(48,1,$true)){throw 'New context retained previous proof'}
 for($i=0;$i -lt 64;$i++){

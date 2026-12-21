@@ -91,7 +91,7 @@ namespace KeySwitch23
         public void Reset(){physical.Reset();packetConfirmed=false;Confirmed=false;}
         public string ObserveMask(ushort mask){
             string state=HpInputFilter.ClassifyFilterMask(mask);
-            if(state=="partial"){Confirmed=false;return state;}
+            if(state=="partial"){Reset();return state;}
             Confirmed=state=="confirmed"||packetConfirmed;
             return Confirmed?"confirmed":"proof";
         }
@@ -482,6 +482,8 @@ namespace KeySwitch23
                                     status="自動確認中・驅動回讀暫未確認；不需按鍵";
                                 }
                             }else{
+                                // Let the finalizer publish the correct manual/power recovery notice.
+                                if(StopRequested())break;
                                 // No fresh safety evidence: release immediately, then rescan.
                                 Release(api,ref context,ref target);proof.Reset();valid=false;lastSafe=-10000;
                                 PublishRecovery("check-retry");obsolete=pending!=null;nextProbe=watch.ElapsedMilliseconds;continue;
