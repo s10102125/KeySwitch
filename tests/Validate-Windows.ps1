@@ -50,7 +50,10 @@ foreach ($file in $scripts) {
            (Shield-UiDecision $true $false $false $false $false $false $false $true '') -ne 'Stopping' -or
            (Shield-UiDecision $true $true $false $false $true $true $false $true '') -ne 'RecoveryFailed' -or
            (Shield-UiDecision $false $false $false $false $false $true $false $true '') -ne 'RecoveryFailed'){throw 'Shield UI status or arm eligibility regression'}
-        Write-Host 'Shield UI state: ready, checking, waiting, proof, blocked, stopping and recovery-failure passed.'
+        if((Shield-UiDecision $true $true $false $false $false $false $false $true 'expired' $true) -ne 'ProofRetry' -or
+           (Shield-UiDecision $true $true $true $false $false $false $false $true 'expired' $true) -ne 'Stopping' -or
+           (Shield-UiDecision $true $true $false $false $false $true $false $true 'expired' $true) -ne 'RecoveryFailed'){throw 'Proof retry UI safety regression'}
+        Write-Host 'Shield UI state: ready, checking, waiting, proof, blocked, stopping, recovery-failure and proof retry passed.'
 
     }
     Write-Host "Syntax and literal regex checks OK: $($file.Name)"
@@ -70,6 +73,18 @@ try{
     if(!$unstarted.IsStopping){throw 'Manual stop not reflected in UI state'}
 }finally{Remove-Item -LiteralPath $uiPause -Force -ErrorAction SilentlyContinue}
 Write-Host 'Worker stop status follows emergency marker and manual stop (no driver loaded).'
+# A timed-out or deferred attempt must remain waiting until an explicit retry is consumed.
+$proofGate=New-Object KeySwitch23.ProofRetryGate
+if($proofGate.Required -or $proofGate.RequestRetry() -or $proofGate.ConsumeRetry()){throw 'Uninitialized proof retry gate accepted request'}
+$proofGate.WaitForRetry()
+if(!$proofGate.Required -or $proofGate.ConsumeRetry()){throw 'Missed proof auto-rearmed without user'}
+if(!$proofGate.RequestRetry() -or !$proofGate.Required -or !$proofGate.ConsumeRetry() -or $proofGate.Required -or $proofGate.ConsumeRetry()){throw 'Proof retry was not exactly once'}
+$proofGate.WaitForRetry()
+[void]$proofGate.RequestRetry()
+$proofGate.Reset()
+if($proofGate.Required -or $proofGate.ConsumeRetry()){throw 'Previous-session proof retry was retained'}
+if($unstarted.ProofRetryRequired -or $unstarted.ProofSecondsRemaining -ne 0 -or $unstarted.RequestProofRetry() -or $unstarted.RequestProofDefer()){throw 'Inactive worker accepted validation action'}
+Write-Host 'Bounded proof retry gate: no silent rearm, one explicit retry, reset and inactive worker guards passed (no driver loaded).'
 $code = Get-Content -LiteralPath (Join-Path $src 'KeySwitch.ps1') -Raw
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }

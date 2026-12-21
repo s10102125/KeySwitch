@@ -104,10 +104,10 @@ function Publish-ProgramFiles([string]$directory,[string]$stage){
     throw "程式檔案更新失敗，已還原先前檔案。$failure"
   }
 }
-function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 4.0.6','OK',$kind) | Out-Null}
+function Info($message,$kind='Information'){[Windows.Forms.MessageBox]::Show($message,'LAYR 4.0.7','OK',$kind) | Out-Null}
 $installLock=$null;$installed=$false;$stageRoot=$null;$marker=$null
 try{
-  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 4.0.6？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 4.0.6','YesNo','Question') -ne 'Yes'){exit}
+  if([Windows.Forms.MessageBox]::Show('安裝／更新 LAYR 4.0.7？保留舊版設定；第三方鍵盤驅動不會自動安裝。','LAYR 4.0.7','YesNo','Question') -ne 'Yes'){exit}
   $installLock=Enter-InstallLock
   $dir=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'KeySwitch'
   if(!(Test-Path -LiteralPath $dir)){New-Item -ItemType Directory -Path $dir | Out-Null}
@@ -151,7 +151,7 @@ try{
   if($compiled){
     # Check the compiled file is a managed .NET assembly before installing it.
     $name=[Reflection.AssemblyName]::GetAssemblyName($stage)
-    if($name.Version.ToString() -ne '4.0.6.0'){throw '編譯後版本檢查失敗。'}
+    if($name.Version.ToString() -ne '4.0.7.0'){throw '編譯後版本檢查失敗。'}
   }else{
     if(Test-Path -LiteralPath $stage){Remove-Item -LiteralPath $stage -Force}
     Info '找不到可用的 .NET 編譯器，暫時改用 Windows 開始功能表捷徑開啟桌面工具。鍵盤切換與截圖功能不變。' 'Warning'
@@ -167,7 +167,7 @@ try{
   $uninstall='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KeySwitch'
   $null=New-Item -Path $uninstall -Force
   $uninstallCommand=if($compiled){'"'+(Join-Path $dir 'KeySwitch.exe')+'" --uninstall'}else{'"'+$ps+'" -NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $dir 'KeySwitch.ps1')+'" -Uninstall'}
-  foreach($property in @{DisplayName='LAYR';DisplayVersion='4.0.6 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
+  foreach($property in @{DisplayName='LAYR';DisplayVersion='4.0.7 Beta';Publisher='LAYR project';InstallLocation=$dir;DisplayIcon=(Join-Path $dir 'KeySwitch.ico');UninstallString=$uninstallCommand}.GetEnumerator()){
     $null=New-ItemProperty -Path $uninstall -Name $property.Key -Value $property.Value -PropertyType String -Force
   }
   $null=New-ItemProperty -Path $uninstall -Name 'NoModify' -Value 1 -PropertyType DWord -Force

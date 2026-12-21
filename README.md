@@ -14,7 +14,7 @@
 
 LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victus 15 筆電搭配 2.4 GHz USB 無線鍵盤的需求。目標是在使用外接鍵盤時避免誤觸筆電鍵盤，拔除接收器後恢復內建鍵盤。
 
-**目前版本：v4.0.6 Beta** · Windows 11（x64） · 繁體中文
+**目前版本：v4.0.7 Beta** · Windows 11（x64） · 繁體中文
 
 > ⚠️ 實驗性版本：尚未確認實機完整相容性。鍵盤屏蔽需使用第三方 Interception 1.0.1 驅動，可能與 Windows 11 或遊戲反作弊不相容。請先儲存工作、備妥鼠標或觸控板；若遇到故障，停止測試並依說明移除驅動。不要關閉 Windows 安全保護或繞過反作弊機制。
 
@@ -127,12 +127,19 @@ LAYR 是 Windows 鍵盤管理與截圖工具，起源於開發者使用 HP Victu
 - 想重新設定屏蔽時，系統匣可選「只暫停輸入屏蔽（保留快捷鍵）」，等候解除完成，再手動啟用。此操作取消自動屏蔽授權，但不關閉截圖及自訂快捷鍵。「緊急恢復／一鍵暫停全部」保留原行為。
 - 尚未確認釋放時仍拒絕再次啟用，維持原有安全機制。自動屏蔽、重新連線與實體驗證仍需 HP 實機確認。
 
+## 4.0.7 下一步操作與驗證引導
+
+- 主畫面持續顯示「下一步」，依目前狀態引導掃描、連接、驗證、使用、自動屏蔽設定及恢復；不需要記住操作順序。
+- 僅當驅動無法直接確認屏蔽時，跳出獨立驗證視窗，顯示 30 秒倒數、提示按下並放開筆電內建 A 鍵（不是外接鍵盤）。確認成功視窗自動關閉；也可從主畫面／系統匣開回提示。
+- 錯過時間或按「稍後驗證」會先安全解除屏蔽，保留裝置設定及監控；不會自動反覆嘗試。準備好後點「重新驗證」即可重新檢查指定裝置，無需重新掃描。若解除失敗仍維持終止與重新開機警告。
+- 每個新驅動 context 仍需新鮮的遮罩或實體證據。若回讀持續為 0x0000，在重建驅動 context 時仍可能需要按內建鍵；真正斷線、睡眠、緊急恢復及異常釋放的安全機制維持原樣。
+
 ## 下載
 
 **[LAYR 官方下載網站](https://s10102125.github.io/LAYR/) · [GitHub Releases](https://github.com/s10102125/LAYR/releases)**
 
-- [LAYR Setup v4.0.6（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.6-beta/LAYR-Setup-v4.0.6-x64.exe) — 單一安裝程式。
-- [v4.0.6 ZIP 備用安裝包](downloads/LAYR-v4.0.6-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
+- [LAYR Setup v4.0.7（Windows x64 EXE）](https://github.com/s10102125/LAYR/releases/download/v4.0.7-beta/LAYR-Setup-v4.0.7-x64.exe) — 單一安裝程式。
+- [v4.0.7 ZIP 備用安裝包](downloads/LAYR-v4.0.7-Beta.zip?raw=true) — 解壓縮後執行 Install.cmd。
 - [舊版 v3.5.0](https://github.com/s10102125/LAYR/releases/tag/v3.5.0-beta) · [舊版 v3.1.0](https://github.com/s10102125/LAYR/releases/tag/v3.1.0-beta) · [舊版 v3.0.0](https://github.com/s10102125/LAYR/releases/tag/v3.0.0-beta) · [舊版 v2.6.0](downloads/KeySwitch-v2.6.0-HP-Bluetooth-Beta.zip?raw=true) · [全部版本](CHANGELOG.md)
 
 安裝程式尚未取得程式碼簽章憑證；請先核對 Release 提供的 SHA-256。僅從本專案下載，不要停用 Windows 安全保護。第三方鍵盤過濾驅動不會自動安裝。
@@ -243,6 +250,7 @@ HP 輸入屏蔽目前同一時間只監控一個指定外接鍵盤；從 USB 切
 
 | 版本 | 變更 |
 | --- | --- |
+| 4.0.7 | 下一步引導、驗證倒數、錯過驗證安全解除與一鍵重試（Beta） |
 | 4.0.6 | 屏蔽狀態常駐顯示、防止重複啟用、單獨暫停屏蔽（Beta） |
 | 4.0.5 | 已安裝應用程式搜尋與選取、保留 EXE 備援（Beta） |
 | 4.0.4 | 選用自動屏蔽、精確裝置綁定、異常結束保護及 Fn 操作提示（Beta） |
