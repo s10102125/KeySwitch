@@ -117,33 +117,65 @@ Write-Host 'Real Windows Shell process/window/shortcut AppUserModelID and relaun
 & {
     $tokens=$null;$errors=$null
     $appAst=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors)
-    foreach($name in @('Shield-UiDecision','Read-ShieldUiState','Refresh-ShieldUi')){
+    foreach($name in @('Safe-Id','Test-HpInternal','Test-ApprovedShieldPair','Shield-UiDecision','Resolve-SetupPair','Home-Action','Can-RememberShield','Read-ShieldUiState','Refresh-ShieldUi','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
         $fn=$appAst.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
         . ([scriptblock]::Create($fn.Extent.Text))
     }
-    $script:cfg=[pscustomobject]@{Language='zh-TW'}
-    $script:scanTask=$null;$script:probeReady=$true;$script:filterRecoveryFailed=$false
-    $bArm=New-Object Windows.Forms.Button;$nextStep=New-Object Windows.Forms.Label;$shieldBadge=New-Object Windows.Forms.Label
-    $autoShield=New-Object Windows.Forms.CheckBox
-    $in=[pscustomobject]@{SelectedItem='internal'};$ex=[pscustomobject]@{SelectedItem='external'}
+    $script:cfg=[pscustomobject]@{Language='zh-TW';Theme='Light';Startup=$false;AutoShield=$false;Internal='';External='';ExternalKind=''}
+    $script:scanTask=$null;$script:probeReady=$true;$script:filterRecoveryFailed=$false;$script:homeScanState='Ready'
+    $hp=[pscustomobject]@{Kind='Internal';Problem=0;InstanceId='ACPI\HPQ8001\test';Connected=$false;FriendlyName='HP keyboard'}
+    $usb=[pscustomobject]@{Kind='USB';Problem=0;InstanceId='HID\VID_1234&PID_5678\test';Connected=$true;FriendlyName='USB keyboard'}
+    $other=[pscustomobject]@{Kind='USB';Problem=0;InstanceId='HID\VID_1234&PID_9876\test';Connected=$true;FriendlyName='Other keyboard'}
+    $result=Resolve-SetupPair @($hp,$usb) $script:cfg
+    if($result.State -ne 'Ready' -or $result.ExternalId -ne $usb.InstanceId -or $result.InternalId -ne $hp.InstanceId){throw 'Unique device auto-detection failed'}
+    $result=Resolve-SetupPair @($hp,$usb,$other) $script:cfg
+    if($result.State -ne 'Ambiguous' -or $result.ExternalId){throw 'Ambiguous external was guessed'}
+    $script:cfg.External=$usb.InstanceId;$script:cfg.ExternalKind='USB'
+    $result=Resolve-SetupPair @($hp,$other) $script:cfg
+    if($result.State -ne 'SavedMissing' -or $result.ExternalId){throw 'Disconnected saved keyboard was silently replaced'}
+    $result=Resolve-SetupPair @($hp,$usb,$other) $script:cfg
+    if($result.State -ne 'Ready' -or $result.ExternalId -ne $usb.InstanceId){throw 'Stored keyboard was not preferred'}
+    $usb.Connected=$false
+    if((Resolve-SetupPair @($hp,$usb) $script:cfg).ExternalId){throw 'Disconnected keyboard accepted'}
+    $usb.Connected=$true
+    if((Resolve-SetupPair @($usb) $script:cfg).State -ne 'Unsupported'){throw 'Unsupported laptop incorrectly accepted'}
+    if((Home-Action Ready $true $true $false Ready) -ne 'Driver' -or (Home-Action Ready $true $true $true Ready) -ne 'Enable' -or (Home-Action Ready $true $false $true Ambiguous) -ne 'Choose' -or (Home-Action Blocked $true $true $true Ready) -ne 'Wait'){throw 'Dashboard action regression'}
+    $dir=$src;function Log{}
+    $section=[regex]::Match($code,'(?ms)^\$f=New-Object Windows.Forms.Form.*?(?=^# No default button)')
+    if(!$section.Success){throw 'Dashboard layout missing'}
+    . ([scriptblock]::Create($section.Value))
+    $mockDir=Join-Path ([IO.Path]::GetTempPath()) ('LAYR-home-'+[Guid]::NewGuid().ToString('N'))
+    $null=New-Item -ItemType Directory -Path $mockDir
+    $dir=$mockDir
     try{
+        if($f.ClientSize.Width -ne 650 -or $in.Parent -ne $deviceOptions -or $ex.Parent -ne $deviceOptions -or $bArm.Parent -ne $f -or $bStop.Parent -ne $f){throw 'Dashboard/advanced separation failed'}
+        foreach($ctl in @($bArm,$bPauseShield,$bStop,$bStudio,$bOptions,$homeCard,$nextStep)){
+            if(!$f.ClientRectangle.Contains($ctl.Bounds)){throw 'Dashboard control out of bounds'}
+        }
+        $null=$in.Items.Add([pscustomobject]@{FriendlyName='HP keyboard';Id=$hp.InstanceId})
+        $null=$ex.Items.Add([pscustomobject]@{FriendlyName='USB keyboard';Id=$usb.InstanceId;Kind='USB'})
+        $in.SelectedIndex=0;$ex.SelectedIndex=0
         $script:filter=$null;Refresh-ShieldUi
+        if(!$bArm.Enabled -or $bArm.Text -ne '安裝鍵盤支援'){throw 'First-time driver action missing'}
+        New-Item -ItemType File -Path (Join-Path $mockDir 'interception.dll') | Out-Null
+        Refresh-ShieldUi
         if(!$bArm.Enabled -or $nextStep.Text -notmatch '不需要打字測試'){throw 'Ready UI still requires typing'}
         $script:filter=[pscustomobject]@{IsRunning=$true;IsStopping=$false;IsAwaitingProof=$true;IsBlocked=$false;ReleaseFailed=$false;Status='自動確認中'}
         Refresh-ShieldUi
-        if($bArm.Enabled -or $shieldBadge.Text -notmatch '尚未確認' -or $nextStep.Text -notmatch '不需操作'){throw 'Pending UI incorrectly reported success or required interaction'}
+        if($bArm.Enabled -or $shieldBadge.Text -notmatch '尚未確認' -or $nextStep.Text -notmatch '不需操作' -or !$bPauseShield.Enabled){throw 'Pending UI incorrectly reported success or required interaction'}
+        if(!(Can-RememberShield $script:filter $false) -or (Can-RememberShield $script:filter $true)){throw 'Pending approval safety gate failed'}
         $script:filter.IsAwaitingProof=$false;$script:filter.IsBlocked=$true;Refresh-ShieldUi
         if($bArm.Enabled -or $shieldBadge.Text -notmatch '已啟用屏蔽'){throw 'Confirmed UI regression'}
         $script:filter.IsBlocked=$false;$script:filter.Status='等候指定外接鍵盤・內建鍵盤未屏蔽';Refresh-ShieldUi
-        if($bArm.Enabled -or $nextStep.Text -notmatch '不必再按啟用'){throw 'Reconnect UI regression'}
+        if($bArm.Enabled -or $nextStep.Text -notmatch '不必再按啟用' -or (Can-RememberShield $script:filter $false)){throw 'Reconnect UI regression'}
         $script:filter.IsStopping=$true;Refresh-ShieldUi
-        if($bArm.Enabled -or $nextStep.Text -notmatch '解除屏蔽'){throw 'Stopping UI regression'}
+        if($bArm.Enabled -or $nextStep.Text -notmatch '解除屏蔽' -or (Can-RememberShield $script:filter $false)){throw 'Stopping UI regression'}
     }finally{
         $script:filter=$null;$script:cfg=$null
-        foreach($ctl in @($bArm,$nextStep,$shieldBadge,$autoShield)){$ctl.Dispose()}
+        $deviceOptions.Dispose();$f.Dispose();Remove-Item -LiteralPath $mockDir -Force -Recurse
     }
 }
-Write-Host 'Actual shield UI controls: no typing test, passive automatic verification, confirmed, reconnect and stop states passed.'
+Write-Host 'Actual dashboard controls, automatic identification, ambiguous and remembered device safety, one-consent gate, no typing test and recovery states passed.'
 $m = [regex]::Match($code, "(?ms)-TypeDefinition @'\r?\n(.*?)\r?\n'@")
 if (!$m.Success) { throw 'Embedded WinForms source not found' }
 Add-Type -TypeDefinition $m.Groups[1].Value -ReferencedAssemblies 'System.dll','System.Windows.Forms.dll','System.Drawing.dll','System.Management.dll','System.Web.Extensions.dll','Microsoft.CSharp.dll','System.Core.dll'
@@ -495,7 +527,14 @@ if(![KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$false,$true)){throw 
 if([KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,16,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,2,$false,$true) -or
    [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,32,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$true,$true) -or
    [KeySwitch21.HotkeyWindow]::FunctionHookDecision(65,0,$false,$true) -or [KeySwitch21.HotkeyWindow]::FunctionHookDecision(112,0,$false,$false)){throw 'Function hook safety gate regression'}
-Write-Host 'Function row calibration, collision and injection safety checks passed (no hooks installed).'
+$normalFirst=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(112,181,'Mute')
+$mediaFirst=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,112,'Mute')
+if(!$normalFirst -or $normalFirst.MediaFirst -or !$mediaFirst -or !$mediaFirst.MediaFirst -or $mediaFirst.Key -ne 112 -or $mediaFirst.ReturnKey -ne 181){throw 'Fn direction calibration failed'}
+if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($mediaFirst)) -join ',') -ne '181' -or [KeySwitch21.HotkeyWindow]::FunctionActionKey($mediaFirst) -ne 181){throw 'Media-first calibration must leave genuine F1 untouched'}
+if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($normalFirst)) -join ',') -ne '112,181'){throw 'Legacy Fn inversion routing changed'}
+if([KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(112,112,'Mute') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(0,112,'Mute') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,182,'Mute')){throw 'Ambiguous Fn output incorrectly accepted'}
+Write-Host 'Both Fn keyboard directions, media-first true F-key passthrough, collision and injection safety checks passed (no hooks installed).'
+
 
 
 # Advanced gestures and app scope: no hooks, actual hotkeys or process launches.

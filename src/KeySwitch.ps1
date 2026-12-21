@@ -119,6 +119,31 @@ function Shield-UiDecision([bool]$session,[bool]$running,[bool]$stopping,[bool]$
   if(!$probeReady){return 'Unavailable'}
   return 'Ready'
 }
+# Read-only candidate selection. Never substitute a new device for a remembered one.
+function Resolve-SetupPair($devices,$settings){
+  $internal=@($devices | Where-Object {$_.Kind -eq 'Internal' -and $_.Problem -eq 0 -and (Test-HpInternal $_.InstanceId)} | Sort-Object InstanceId -Unique)
+  $external=@($devices | Where-Object {$_.Connected -and (Safe-Id $_.InstanceId) -and (($_.Kind -eq 'USB' -and $_.InstanceId -match 'VID_[0-9A-F]{4}&PID_[0-9A-F]{4}') -or $_.Kind -eq 'Bluetooth')} | Sort-Object InstanceId -Unique)
+  $a='';$b='';$state='Missing'
+  if($internal.Count -eq 1 -and (!$settings.Internal -or $settings.Internal -eq $internal[0].InstanceId)){$a=$internal[0].InstanceId}
+  if($settings.External){
+    $match=@($external | Where-Object {$_.InstanceId -eq $settings.External -and (!$settings.ExternalKind -or $_.Kind -eq $settings.ExternalKind)})
+    if($match.Count -eq 1){$b=$match[0].InstanceId}
+  }elseif($external.Count -eq 1){$b=$external[0].InstanceId}
+  if($internal.Count -eq 0){$state='Unsupported'}
+  elseif($internal.Count -gt 1 -or (!$b -and $external.Count -gt 1)){$state='Ambiguous'}
+  elseif(($settings.Internal -and !$a) -or ($settings.External -and !$b)){$state='SavedMissing'}
+  elseif($a -and $b){$state='Ready'}
+  [pscustomobject]@{Internal=$internal;External=$external;InternalId=$a;ExternalId=$b;State=$state}
+}
+function Home-Action([string]$view,[bool]$hasInternal,[bool]$hasExternal,[bool]$driver,[string]$scanState){
+  if($view -ne 'Ready'){return 'Wait'}
+  if($hasInternal -and $hasExternal){if($driver){return 'Enable'}else{return 'Driver'}}
+  if($scanState -eq 'Ambiguous' -or $scanState -eq 'SavedMissing' -or $scanState -eq 'Manual'){return 'Choose'}
+  return 'Scan'
+}
+function Can-RememberShield($session,[bool]$paused){
+  return ($null -ne $session -and $session.IsRunning -and !$session.IsStopping -and !$session.ReleaseFailed -and !$paused -and ($session.IsBlocked -or $session.IsAwaitingProof))
+}
 function Legacy-Device($id){
   if(!(Safe-Id $id)){return}
   try { $d=Get-PnpDevice -InstanceId $id -ErrorAction Stop; if($d.InstanceId -eq $id){$d} } catch {}
@@ -401,8 +426,8 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.0.9 Beta | 鍵盤管理'
-$f.ClientSize=New-Object Drawing.Size(780,614)
+$f.Text='LAYR 4.1.0 Beta | 鍵盤管理'
+$f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
 $f.Font=New-Object Drawing.Font('Microsoft JhengHei UI',10)
@@ -451,61 +476,78 @@ function Load-BrandImage([string]$path){
 }
 try{$brandPicture.Image=Load-BrandImage (Join-Path $dir 'LAYR-logo.png')}catch{Log 'Brand PNG unavailable';$brandPicture.Image=$null}
 $f.Controls.Add($brandPicture)
-$title=Label 'LAYR' 88 15 475 41
-$title.Font=New-Object Drawing.Font('Segoe UI',24,[Drawing.FontStyle]::Bold)
-$sub=Label '鍵盤切換・自訂快捷鍵' 90 57 365 25
+$title=Label 'LAYR' 83 14 380 44
+$title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
+$sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.0.9 Beta' 627 26 125 26
+$ver=Label '4.1.0 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
-$shieldBadge=Label '屏蔽：準備中' 461 57 295 25
-$shieldBadge.TextAlign='MiddleRight';$shieldBadge.ForeColor=$muted
+# The dashboard has one primary action, a live status card and a permanent escape route.
+$homeCard=New-Object Windows.Forms.Panel
+$homeCard.Location=New-Object Drawing.Point(24,95);$homeCard.Size=New-Object Drawing.Size(602,222)
+$homeCard.BackColor=$surface;$f.Controls.Add($homeCard)
+function Home-Label($text,$x,$y,$w,$h){
+  $ctl=Label $text $x $y $w $h;$homeCard.Controls.Add($ctl);$ctl.BackColor=$surface;return $ctl
+}
+$shieldBadge=Home-Label '準備中' 18 14 565 43
+$shieldBadge.Font=New-Object Drawing.Font('Microsoft JhengHei UI',19,[Drawing.FontStyle]::Bold)
 Name-Control $shieldBadge '目前輸入屏蔽狀態' 'Current input blocking status'
-$status=Label '正在準備…' 24 96 732 43
-$status.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(174,214,191)}else{[Drawing.Color]::FromArgb(32,94,63)}
+$status=Home-Label '正在準備…' 18 62 565 45
+$status.ForeColor=$muted
 $scanProgress=New-Object Windows.Forms.ProgressBar
-$scanProgress.Location=New-Object Drawing.Point(24,139)
-$scanProgress.Size=New-Object Drawing.Size(732,6)
-$scanProgress.Style=[Windows.Forms.ProgressBarStyle]::Marquee
-$scanProgress.MarqueeAnimationSpeed=30
-$scanProgress.Visible=$false
-$f.Controls.Add($scanProgress)
-$null=Label '內建鍵盤（HPQ8001）' 24 160 460 25
-$bBase=Button '斷開後掃描' 586 152 170 34
-$in=Combo 24 190
-$caption1=Label '先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。' 24 225 732 24
-$caption1.ForeColor=$muted
-$null=Label '外接鍵盤' 24 263 460 25
-$bScan=Button '連接後掃描' 586 254 170 34
-$ex=Combo 24 292
-$caption2=Label '重新連接外接鍵盤並掃描；選擇指定外接鍵盤。' 24 328 732 24
-$caption2.ForeColor=$muted
-$autoCheckHint=Label '選好兩把鍵盤後直接啟用；LAYR 會自動確認，不需要輸入測試文字。' 24 356 732 32
-$autoCheckHint.ForeColor=$muted
-$startup=New-Object Windows.Forms.CheckBox
-$startup.Text='登入 Windows 時啟動';$startup.Location=New-Object Drawing.Point(24,400);$startup.Size=New-Object Drawing.Size(264,28);$startup.Checked=[bool]$script:cfg.Startup;$f.Controls.Add($startup)
-$autoShield=New-Object Windows.Forms.CheckBox
-$autoShield.Text='啟動 LAYR 時自動屏蔽';$autoShield.Location=New-Object Drawing.Point(295,400);$autoShield.Size=New-Object Drawing.Size(461,28);$autoShield.Checked=(Test-ApprovedShieldPair $script:cfg);$f.Controls.Add($autoShield)
-$autoShield.AccessibleDescription='只在已核准的指定裝置組合自動啟用；首次須完成裝置安全確認。'
-$bArm=Button '啟用輸入屏蔽' 24 447 152 42
-$bStop=Button '緊急恢復／暫停' 186 447 154 42
-$bShot=Button '快捷鍵管理' 350 447 128 42
-$bFn=Button '功能列設定' 488 447 128 42
-$bHide=Button '縮小至系統匣' 626 447 130 42
+$scanProgress.Location=New-Object Drawing.Point(18,113);$scanProgress.Size=New-Object Drawing.Size(565,5)
+$scanProgress.Style=[Windows.Forms.ProgressBarStyle]::Marquee;$scanProgress.MarqueeAnimationSpeed=30;$scanProgress.Visible=$false
+$homeCard.Controls.Add($scanProgress)
+$null=Home-Label '內建鍵盤' 18 132 113 25
+$homeInternal=Home-Label '尚未辨識' 135 132 448 25;$homeInternal.AutoEllipsis=$true
+$null=Home-Label '外接鍵盤' 18 166 113 25
+$homeExternal=Home-Label '尚未辨識' 135 166 448 25;$homeExternal.AutoEllipsis=$true
+$nextStep=Label '請稍候，正在準備。' 24 327 602 46
+Name-Control $nextStep '下一步操作' 'Next step'
+$bArm=Button '自動辨識鍵盤' 24 380 285 47
+$bPauseShield=Button '暫停屏蔽' 321 380 148 47
+$bStop=Button '緊急恢復' 481 380 145 47
 Style-Button $bArm $true
 $bStop.ForeColor=if($highContrast){$ink}elseif($dark){[Drawing.Color]::FromArgb(238,159,159)}else{[Drawing.Color]::FromArgb(151,49,49)}
-$bStudio=Button '鍵盤工作室 / Keyboard Studio' 24 500 544 36
-$bGuide=Button '首次使用引導' 578 500 178 36
-$nextStep=Label '下一步：請稍候，正在準備。' 24 544 732 34
-$nextStep.ForeColor=$ink
-Name-Control $nextStep '下一步操作' 'Next step'
-$footer=Label '主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證' 24 584 732 24
+$bStudio=Button '快捷鍵與設定' 24 441 291 42
+$bOptions=Button '裝置與偏好' 327 441 299 42
+$footer=Label 'HP Victus 15（HPQ8001）｜其他品牌屏蔽功能尚未驗證' 24 494 602 28
 $footer.ForeColor=$muted
+# Advanced device controls are kept in a separate window; normal use never needs the IDs.
+$deviceOptions=New-Object Windows.Forms.Form
+$deviceOptions.Text='LAYR | 裝置與偏好';$deviceOptions.ClientSize=New-Object Drawing.Size(780,465)
+$deviceOptions.StartPosition='CenterParent';$deviceOptions.Font=$f.Font;$deviceOptions.BackColor=$baseColor;$deviceOptions.ForeColor=$ink
+$deviceOptions.AutoScaleMode='Dpi';Enable-WindowFit $deviceOptions
+function Option-Label($text,$x,$y,$w,$h){$c=Label $text $x $y $w $h;$deviceOptions.Controls.Add($c);return $c}
+function Option-Button($text,$x,$y,$w,$h){$c=Button $text $x $y $w $h;$deviceOptions.Controls.Add($c);return $c}
+$null=Option-Label '指定裝置（只有辨識不明確時才需要手動選擇）' 24 15 570 28
+$bIdentify=Option-Button '重新自動辨識' 582 12 174 35
+$null=Option-Label '內建鍵盤（HPQ8001）' 24 63 460 25
+$bBase=Option-Button '斷開後掃描' 582 58 174 34
+$in=Combo 24 98;$deviceOptions.Controls.Add($in)
+$null=Option-Label '外接鍵盤' 24 151 460 25
+$bScan=Option-Button '連接後掃描' 582 146 174 34
+$ex=Combo 24 185;$deviceOptions.Controls.Add($ex)
+$startup=New-Object Windows.Forms.CheckBox
+$startup.Text='登入 Windows 時啟動';$startup.Location=New-Object Drawing.Point(24,236);$startup.Size=New-Object Drawing.Size(340,30);$startup.Checked=[bool]$script:cfg.Startup;$deviceOptions.Controls.Add($startup)
+$autoShield=New-Object Windows.Forms.CheckBox
+$autoShield.Text='啟動 LAYR 時自動屏蔽';$autoShield.Location=New-Object Drawing.Point(24,274);$autoShield.Size=New-Object Drawing.Size(600,30);$autoShield.Checked=(Test-ApprovedShieldPair $script:cfg);$deviceOptions.Controls.Add($autoShield)
+$autoShield.AccessibleDescription='僅記住明確核准且通過安全檢查的裝置組合。'
+$bShot=Option-Button '快捷鍵管理' 24 327 170 38
+$bFn=Option-Button '功能列與 Fn' 207 327 170 38
+$bGuide=Option-Button '使用引導' 390 327 170 38
+$bHide=Option-Button '縮小至系統匣' 573 327 183 38
+$optionStatus=Option-Label '可先使用自動辨識；若多個候選，請手動選擇。' 24 376 732 36
+$optionStatus.ForeColor=$muted
+$bOptionsClose=Option-Button '完成' 582 416 174 34
+$deviceOptions.CancelButton=$bOptionsClose
 Name-Control $in '內建鍵盤裝置' 'Internal keyboard device'
 Name-Control $ex '外接鍵盤裝置' 'External keyboard device'
 Name-Control $status '鍵盤切換狀態' 'Keyboard switching status'
 Name-Control $scanProgress '裝置掃描進度' 'Device scan progress'
-$bStop.AccessibleDescription='解除內建鍵盤屏蔽並暫停。系統匣也有緊急恢復。'
-$i=0;foreach($ctl in @($bBase,$in,$bScan,$ex,$startup,$autoShield,$bStop,$bStudio,$bGuide,$bShot,$bFn,$bArm,$bHide)){$ctl.TabIndex=$i;$i++}
+$bStop.AccessibleDescription='解除內建鍵盤屏蔽並暫停所有快捷鍵，規則仍保留。'
+$i=0;foreach($ctl in @($bArm,$bPauseShield,$bStop,$bStudio,$bOptions)){$ctl.TabIndex=$i;$i++}
+$i=0;foreach($ctl in @($bIdentify,$bBase,$in,$bScan,$ex,$startup,$autoShield,$bShot,$bFn,$bGuide,$bHide,$bOptionsClose)){$ctl.TabIndex=$i;$i++}
 # No default button is permitted to arm a filter by pressing Enter in another field.
 $f.AcceptButton=$null
 
@@ -536,12 +578,12 @@ $mBackups=$menu.Items.Add('開啟升級備份資料夾')
 $mRestore=$menu.Items.Add('安全還原設定備份…')
 $mExit=$menu.Items.Add('恢復並離開')
 $tip.ContextMenuStrip=$menu
-function State([string]$s){$status.Text=$s;Log $s}
+function State([string]$s){$status.Text=$s;if($optionStatus){$optionStatus.Text=$s};Log $s}
 function Show-Window{$f.Show();$f.WindowState='Normal';Fit-VisibleWindow $f;$f.Activate()}
 function Populate($box,$devices,$selected){
   $box.Items.Clear();$box.DisplayMember='Display'
   foreach($d in @($devices)){
-    $o=[pscustomobject]@{Id=$d.InstanceId;Kind=$d.Kind;Display=("[$($d.Kind)] $($d.FriendlyName)  |  $($d.InstanceId)")}
+    $o=[pscustomobject]@{Id=$d.InstanceId;Kind=$d.Kind;FriendlyName=$d.FriendlyName;Display=("[$($d.Kind)] $($d.FriendlyName)  |  $($d.InstanceId)")}
     $idx=$box.Items.Add($o)
     if($d.InstanceId -eq $selected){$box.SelectedIndex=$idx}
   }
@@ -552,6 +594,7 @@ $script:scanTask=$null
 $script:scanMode=''
 $script:scanStarted=[DateTime]::MinValue
 $script:scanTimedOut=$false
+$script:homeScanState='None';$script:homeRescanAt=0L;$script:pendingHomeApproval=$null;$script:driverInstallRequested=$false
 function Read-ShieldUiState{
   $session=$script:filter
   $running=$false;$stopping=$false;$proof=$false;$blocked=$false;$releaseFailed=$script:filterRecoveryFailed;$workerStatus=''
@@ -564,40 +607,62 @@ function Read-ShieldUiState{
 function Refresh-ShieldUi{
   $view=Read-ShieldUiState
   $english=$script:cfg.Language -eq 'en-US'
-  $buttonText=switch($view){
-    'Ready'{if($english){'Enable blocking'}else{'啟用輸入屏蔽'}}
-    'Proof'{if($english){'Automatic verification…'}else{'自動確認中…'}}
+  $driver=Test-Path -LiteralPath (Join-Path $dir 'interception.dll')
+  $action=Home-Action $view ([bool]$in.SelectedItem) ([bool]$ex.SelectedItem) $driver $script:homeScanState
+  $badgeText=switch($view){
+    'Ready'{if($english){'Blocking: off'}else{'內建鍵盤可使用'}}
+    'Proof'{if($english){'Verification pending'}else{'自動監控・尚未確認'}}
     'Blocked'{if($english){'Blocking active'}else{'已啟用屏蔽'}}
     'Waiting'{if($english){'Awaiting keyboard'}else{'等待外接鍵盤'}}
     'Checking'{if($english){'Checking…'}else{'正在安全確認…'}}
     'Stopping'{if($english){'Restoring…'}else{'正在解除屏蔽…'}}
     'RecoveryFailed'{if($english){'Restart required'}else{'請重新開機'}}
-    'Scanning'{if($english){'Scanning…'}else{'裝置掃描中…'}}
+    'Scanning'{if($english){'Scanning…'}else{'裝置辨識中…'}}
     default{if($english){'Unavailable'}else{'掃描元件不可用'}}
   }
-  $badgeText=if($view -eq 'Ready'){if($english){'Blocking: off'}else{'屏蔽：未啟用'}}elseif($view -eq 'Proof'){if($english){'Blocking: verification pending'}else{'屏蔽：自動監控・尚未確認'}}else{if($english){'Blocking: '+$buttonText}else{'屏蔽：'+$buttonText}}
+  $buttonText=switch($action){
+    'Enable'{if($english){'Start automatic switching'}else{'開始自動切換'}}
+    'Driver'{if($english){'Install keyboard support'}else{'安裝鍵盤支援'}}
+    'Choose'{if($english){'Choose keyboards'}else{'選擇鍵盤'}}
+    'Scan'{if($english){'Detect keyboards'}else{'自動辨識鍵盤'}}
+    default{$badgeText}
+  }
   $instruction=switch($view){
-    'Ready'{if($in.SelectedItem -and $ex.SelectedItem){if($english){'Select both keyboards, then enable blocking. No typing test.'}else{'下一步：直接按「啟用輸入屏蔽」，不需要打字測試。'}}else{if($english){'Disconnect the external keyboard and scan, then reconnect and scan again.'}else{'下一步：先斷開外接鍵盤並掃描，接回後再掃描及選擇裝置。'}}}
-    'Proof'{if($english){'No action needed. Monitoring; blocking not yet confirmed.'}else{'不需操作：背景持續確認屏蔽，尚未取得成功證據。可正常使用外接鍵盤。'}}
-    'Blocked'{if($autoShield.Checked){if($english){'Automatic blocking is configured. Unplug to restore.'}else{'已完成：可正常使用外接鍵盤；拔除接收器時會要求解除屏蔽。'}}else{if($english){'If external typing works, opt in to automatic blocking for next time.'}else{'已完成：外接鍵盤正常的話，可勾選「啟動 LAYR 時自動屏蔽」。'}}}
-    'Waiting'{if($english){'Reconnect the selected external keyboard. No need to enable again.'}else{'下一步：接上指定外接鍵盤即可，不必再按啟用。'}}
-    'Checking'{if($english){'Please wait for safe device verification.'}else{'請稍候：正在檢查裝置及驅動，完成後會提示下一步。'}}
+    'Ready'{switch($action){
+      'Enable'{if($english){'Ready. Start automatic switching; no typing test.'}else{'裝置已辨識，直接開始自動切換，不需要打字測試。'}}
+      'Driver'{if($english){'Install optional keyboard support, then restart Windows.'}else{'已辨識鍵盤；首次需安裝選用鍵盤支援，完成後重新開機。'}}
+      'Choose'{if($english){'Select the intended keyboards. No new device is assumed.'}else{'有多個候選或已記住的鍵盤不在。請選擇指定裝置。'}}
+      default{if($script:homeScanState -eq 'Unsupported'){if($english){'This internal keyboard is not supported. Shortcuts still work.'}else{'目前筆電尚不支援內建屏蔽；仍可使用快捷鍵。'}}else{if($english){'Connect an external keyboard, then detect.'}else{'接上外接鍵盤，再按自動辨識。'}}}
+    }}
+    'Proof'{if($english){'No action needed. Monitoring; blocking not yet confirmed.'}else{'不需操作：背景持續確認屏蔽，尚未取得成功證據。'}}
+    'Blocked'{if($english){'Use your external keyboard. Disconnect it to restore.'}else{'可使用外接鍵盤；拔除或斷線時會要求恢復內建鍵盤。'}}
+    'Waiting'{if($english){'Reconnect the selected external keyboard.'}else{'接上指定外接鍵盤即可，不必再按啟用。'}}
+    'Checking'{if($english){'Checking the selected devices and driver.'}else{'正在安全檢查，不需額外操作。'}}
     'Stopping'{if($english){'Wait for the internal keyboard to be restored.'}else{'請稍候：先等候完成內建鍵盤解除屏蔽。'}}
-    'RecoveryFailed'{if($english){'Use the mouse to restart Windows.'}else{'下一步：用滑鼠重新開機；不要再次嘗試屏蔽。'}}
-    'Scanning'{if($english){'Wait for the device scan to finish.'}else{'請稍候：裝置掃描結束後再操作。'}}
-    default{if($english){'Reinstall LAYR to restore device scanning.'}else{'下一步：重新安裝 LAYR，修復裝置掃描元件。'}}
+    'RecoveryFailed'{if($english){'Use the mouse to restart Windows.'}else{'用滑鼠重新開機；不要再次嘗試屏蔽。'}}
+    'Scanning'{if($english){'Detecting keyboards in the background.'}else{'正在背景辨識鍵盤，不需操作。'}}
+    default{if($english){'Reinstall LAYR to restore device scanning.'}else{'請重新安裝 LAYR，修復裝置掃描元件。'}}
   }
   if($nextStep.Text -ne $instruction){$nextStep.Text=$instruction}
   if($bArm.Text -ne $buttonText){$bArm.Text=$buttonText}
   if($shieldBadge.Text -ne $badgeText){$shieldBadge.Text=$badgeText}
-  $canArm=($view -eq 'Ready' -and !$script:scanTask)
-  if($bArm.Enabled -ne $canArm){$bArm.Enabled=$canArm}
+  $bArm.Enabled=($action -ne 'Wait' -and !$script:scanTask)
+  if($homeInternal){
+    $a=if($in.SelectedItem){[string]$in.SelectedItem.FriendlyName}elseif($script:cfg.Internal){if($english){'Remembered (not detected)'}else{'已記住・尚未辨識'}}else{if($english){'Not detected'}else{'尚未辨識'}}
+    $b=if($ex.SelectedItem){[string]$ex.SelectedItem.FriendlyName+' · '+[string]$ex.SelectedItem.Kind}elseif($script:cfg.External){if($english){'Remembered (not detected)'}else{'已記住・尚未辨識'}}else{if($english){'Not detected'}else{'尚未辨識'}}
+    if($homeInternal.Text -ne $a){$homeInternal.Text=$a};if($homeExternal.Text -ne $b){$homeExternal.Text=$b}
+    $bPauseShield.Enabled=($view -in @('Proof','Blocked','Waiting','Checking') -and [bool]$script:filter)
+    $canSelect=(!$script:filter -and !$script:scanTask)
+    foreach($ctl in @($in,$ex,$bBase,$bScan,$bIdentify)){$ctl.Enabled=$canSelect}
+  }
 }
 function Scan-Buttons([bool]$enabled){
-  $bBase.Enabled=$enabled;$bScan.Enabled=$enabled;$bArm.Enabled=($enabled -and !$script:filter -and !$script:filterRecoveryFailed -and $script:probeReady)
+  foreach($ctl in @($bBase,$bScan,$bIdentify)){$ctl.Enabled=($enabled -and !$script:filter)}
+  $bArm.Enabled=($enabled -and !$script:filter -and !$script:filterRecoveryFailed -and $script:probeReady)
   $scanProgress.Visible=!$enabled
   if($enabled){$scanProgress.MarqueeAnimationSpeed=0}else{$scanProgress.MarqueeAnimationSpeed=30}
 }
+
 function Start-Scan([string]$mode){
   if(!$script:probeReady){$bArm.Enabled=$false;State '原生掃描元件無法載入，請重新安裝。';return}
   if($script:scanTask){State '上一個掃描仍在進行，請稍候。';return}
@@ -627,6 +692,7 @@ $scanTimer.Add_Tick({
     $all=@($task.Result)
     if($timedOut){State '逾時的掃描已結束，請重新按掃描以避免使用過期的裝置結果。';return}
     if($mode -eq 'baseline'){
+      $script:homeScanState='Manual'
       $script:baseline=@($all | Where-Object {$_.Kind -ne 'Bluetooth' -or $_.Connected} | ForEach-Object {$_.InstanceId})
       $candidates=@($all | Where-Object {$_.Kind -eq 'Internal' -and (Test-HpInternal $_.InstanceId)})
       Populate $in $candidates $script:cfg.Internal
@@ -634,16 +700,24 @@ $scanTimer.Add_Tick({
       if($candidates.Count -eq 0){State '找不到本測試版支援的 HPQ8001 內建鍵盤。'}
       else{State "已找到 $($candidates.Count) 個內建鍵盤候選，請插回接收器或連接藍牙鍵盤。"}
     }elseif($mode -eq 'inserted'){
+      $script:homeScanState='Manual'
       $found=@($all | Where-Object {$_.Connected -and (($_.Kind -eq 'USB' -and $script:baseline -notcontains $_.InstanceId) -or $_.Kind -eq 'Bluetooth')})
       Populate $ex $found $script:cfg.External
       if($found.Count -eq 0){State '找不到已連線的外接鍵盤。藍牙請確認 Windows 顯示已連線，稍候再掃描。'}
       else{State "已找到 $($found.Count) 個可用外接鍵盤介面，請選擇後啟用。"}
     }else{
-      Populate $in @($all | Where-Object {$_.Kind -eq 'Internal' -and (Test-HpInternal $_.InstanceId)}) $script:cfg.Internal
-      Populate $ex @($all | Where-Object {($_.InstanceId -eq $script:cfg.External -or $_.InstanceId -eq $script:cfg.ShotReceiver) -and $_.Kind -in @('USB','Bluetooth')}) $script:cfg.External
+      $pair=Resolve-SetupPair $all $script:cfg
+      Populate $in $pair.Internal $pair.InternalId
+      Populate $ex $pair.External $pair.ExternalId
+      if(!$pair.InternalId){$in.SelectedIndex=-1};if(!$pair.ExternalId){$ex.SelectedIndex=-1}
+      $script:homeScanState=$pair.State
       if($script:armed){State '輸入屏蔽模式執行中'}
-      else{State '準備完成。第一次使用請依序掃描並選擇鍵盤。'}
+      elseif($pair.State -eq 'Ready'){State '已自動辨識指定內建與外接鍵盤。'}
+      elseif($pair.State -eq 'Unsupported'){State '此機型尚未支援屏蔽；快捷鍵仍可使用。'}
+      elseif($pair.State -eq 'Ambiguous' -or $pair.State -eq 'SavedMissing'){State '請選擇指定鍵盤，不會自動更換已記住的裝置。'}
+      else{State '請接上外接鍵盤，LAYR 會重新辨識。'}
     }
+    Refresh-ShieldUi
   }catch{
     State "掃描失敗：$($_.Exception.Message)"
     Log "Background inventory failed: $_"
@@ -815,6 +889,7 @@ namespace KeySwitch21 {
   public sealed class FunctionRowRule {
     public uint Key {get;set;}
     public uint ReturnKey {get;set;}
+    public bool MediaFirst {get;set;}
     public string Action {get;set;}
   }
   // Opt-in software Fn inversion. Only the explicitly selected F/media keys are inspected;
@@ -858,7 +933,7 @@ namespace KeySwitch21 {
       this.target=target;this.generation=generation;this.probe=probe;this.screenshotPair=screenshotPair;this.screenshotClipboard=screenshotClipboard;this.screenshotSnip=screenshotSnip;
       if(screenshotPair)keys.Add(45);
       else if(probe){for(uint k=112;k<=183;k++)if(IsCandidate(k))keys.Add(k);}
-      else foreach(var r in rows){keys.Add(r.Key);keys.Add(r.ReturnKey);}
+      else foreach(var r in rows){foreach(uint key in HotkeyWindow.FunctionInterceptKeys(r))keys.Add(key);}
       callback=Handle;
       thread=new System.Threading.Thread(Loop);thread.IsBackground=true;thread.Start();
     }
@@ -1196,6 +1271,16 @@ namespace KeySwitch21 {
     readonly Dictionary<uint,uint> fnReturns=new Dictionary<uint,uint>();
     int fnGeneration;
     public static bool FunctionReturnKey(uint key) {return (key>=124&&key<=135)||(key>=166&&key<=183);}
+    public static FunctionRowRule CalibrateFunctionRow(uint plain,uint fn,string action){
+      if(!AllowedAction(action))return null;
+      if(plain>=112&&plain<=123&&FunctionReturnKey(fn))return new FunctionRowRule{Key=plain,ReturnKey=fn,Action=action,MediaFirst=false};
+      if(fn>=112&&fn<=123&&FunctionReturnKey(plain))return new FunctionRowRule{Key=fn,ReturnKey=plain,Action=action,MediaFirst=true};
+      return null;
+    }
+    public static uint[] FunctionInterceptKeys(FunctionRowRule row){
+      return row.MediaFirst?new uint[]{row.ReturnKey}:new uint[]{row.Key,row.ReturnKey};
+    }
+    public static uint FunctionActionKey(FunctionRowRule row){return row.MediaFirst?row.ReturnKey:row.Key;}
     public static bool FunctionHookDecision(uint key,uint flags,bool modifier,bool mapped) {
       return FunctionRowHook.ShouldIntercept(key,flags,modifier,mapped);
     }
@@ -1217,8 +1302,8 @@ namespace KeySwitch21 {
       if(error!=null){LastReport+="；功能列未套用："+error;return false;}
       if(rows.Length==0)return true;
       foreach(var row in rows){
-        fnRows.Add(row.Key,new FunctionRowRule{Key=row.Key,ReturnKey=row.ReturnKey,Action=row.Action});
-        fnReturns.Add(row.ReturnKey,row.Key);
+        fnRows.Add(FunctionActionKey(row),new FunctionRowRule{Key=row.Key,ReturnKey=row.ReturnKey,Action=row.Action,MediaFirst=row.MediaFirst});
+        if(!row.MediaFirst)fnReturns.Add(row.ReturnKey,row.Key);
       }
       fnHook=new FunctionRowHook(rows,Handle,fnGeneration);
       if(!fnHook.StartOK()){StopFunctionRows();LastReport+="；功能列無法啟用，保留原按鍵。";return false;}
@@ -2068,7 +2153,7 @@ function Open-Shot{
     $shotEnabled.Checked=[bool]$script:cfg.ShortcutsEnabled
     $shotStatus.Text='編輯時暫停快捷鍵，以便偵測按鍵。'
     $shotForm.DialogResult=[Windows.Forms.DialogResult]::None
-    [void]$shotForm.ShowDialog($f)
+    [void]$shotForm.ShowDialog($(if($deviceOptions.Visible){$deviceOptions}else{$f}))
   }finally{
     $script:shortcutEditing=$false
     Update-Shot -Force
@@ -2174,7 +2259,7 @@ function FnButton($text,$x,$y,$w,$h){
 }
 $fnTitle=FnLabel '功能列反轉' 24 18 680 35
 $fnTitle.Font=New-Object Drawing.Font('Microsoft JhengHei UI',17,[Drawing.FontStyle]::Bold)
-$null=FnLabel '選用功能：依序點擊下方兩個辨識欄，按同一顆 F 鍵的兩種按法，再選動作、新增、勾選啟用並儲存。' 24 59 680 44
+$null=FnLabel '依序按同一顆 F 鍵的兩種按法，再選動作、加入並儲存。支援單按為多媒體鍵或一般 F 鍵的兩種鍵盤。' 24 59 680 44
 $fnList=New-Object Windows.Forms.ListView
 $fnList.Location=New-Object Drawing.Point(24,111);$fnList.Size=New-Object Drawing.Size(682,156)
 $fnList.View='Details';$fnList.FullRowSelect=$true;$fnList.MultiSelect=$false;$fnList.HideSelection=$false
@@ -2182,8 +2267,8 @@ $fnList.BackColor=$surface;$fnList.ForeColor=$ink
 [void]$fnList.Columns.Add('單按 F 鍵',113);[void]$fnList.Columns.Add('執行功能',273);[void]$fnList.Columns.Add('Fn 組合送出原 F 鍵',275)
 $fnForm.Controls.Add($fnList)
 Name-Control $fnList '功能列規則' 'Function row rules'
-$null=FnLabel '① 單按 F1–F12' 24 279 210 25
-$null=FnLabel '② 按 Fn + 同一個 F 鍵' 254 279 238 25
+$null=FnLabel '① 單按這顆鍵' 24 279 210 25
+$null=FnLabel '② Fn + 同一顆鍵' 254 279 238 25
 $null=FnLabel '③ 選擇執行動作' 498 279 210 25
 if($script:shotHelper){
   $fnPlain=New-Object KeySwitch21.CaptureBox
@@ -2224,6 +2309,8 @@ function Get-FunctionRows($source){
     if($null -eq $entry){continue}
     $r=New-Object KeySwitch21.FunctionRowRule
     $r.Key=[uint32]$entry.Key;$r.ReturnKey=[uint32]$entry.ReturnKey;$r.Action=[string]$entry.Action
+    if($entry.PSObject.Properties['MediaFirst'] -and $entry.MediaFirst -isnot [bool]){throw '功能列方向不合法。'}
+    $r.MediaFirst=($entry.MediaFirst -is [bool] -and $entry.MediaFirst)
     $result.Add($r)
   }
   return $result.ToArray()
@@ -2231,9 +2318,9 @@ function Get-FunctionRows($source){
 function Render-FunctionRows{
   $fnList.Items.Clear()
   foreach($r in $script:editFn){
-    $item=New-Object Windows.Forms.ListViewItem([KeySwitch21.HotkeyWindow]::Describe($r.Key,0))
+    $item=New-Object Windows.Forms.ListViewItem([KeySwitch21.HotkeyWindow]::Describe([KeySwitch21.HotkeyWindow]::FunctionActionKey($r),0))
     [void]$item.SubItems.Add((Action-Name $r.Action))
-    [void]$item.SubItems.Add(('{0} → {1}' -f [KeySwitch21.HotkeyWindow]::Describe($r.ReturnKey,0),[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)))
+    [void]$item.SubItems.Add($(if($r.MediaFirst){[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+' (原樣保留)'}else{('{0} → {1}' -f [KeySwitch21.HotkeyWindow]::Describe($r.ReturnKey,0),[KeySwitch21.HotkeyWindow]::Describe($r.Key,0))}))
     $item.Tag=$r;[void]$fnList.Items.Add($item)
   }
 }
@@ -2250,10 +2337,10 @@ function Open-FunctionRows{
     $fnPlain.SetCapture(0,0);$fnReturn.SetCapture(0,0)
     $fnEnabled.Checked=[bool]$script:cfg.FunctionRowsEnabled
     $fnOnly.Checked=[bool]$script:cfg.ShotOnlyUSB
-    $fnStatus.Text='用同一把鍵盤測試兩欄；無訊號或兩欄相同時不支援反轉。辨識時原功能仍可能觸發。'
+    $fnStatus.Text='先按單鍵，再按 Fn＋同一鍵；兩種方向都支援。若單按已是多媒體鍵，Fn 送出的原 F 鍵會保持不變。'
     if(!$script:shotHelper.StartFunctionProbe($fnPlain,$fnReturn)){$fnStatus.Text='Windows 按鍵辨識元件無法啟用；無法新增規則。'}
     $fnForm.DialogResult=[Windows.Forms.DialogResult]::None
-    [void]$fnForm.ShowDialog($f)
+    [void]$fnForm.ShowDialog($(if($deviceOptions.Visible){$deviceOptions}elseif($studio -and $studio.Visible){$studio}else{$f}))
   }finally{
     $script:shotHelper.StopFunctionProbe()
     $script:shortcutEditing=($studio -and $studio.Visible)
@@ -2272,15 +2359,14 @@ $fnList.Add_SelectedIndexChanged({
 $fnReset.Add_Click({$fnPlain.SetCapture(0,0);$fnReturn.SetCapture(0,0);$fnStatus.Text='已清除辨識欄，原有規則未變。'})
 $fnAdd.Add_Click({
   try{
-    if($fnPlain.CapturedKey -lt 112 -or $fnPlain.CapturedKey -gt 123 -or $fnPlain.CapturedModifiers -ne 0 -or $fnPlain.MediaCommand){throw '第一欄必須實際送出 F1–F12；若單按已是多媒體鍵，可能已啟用硬體 Fn Lock。'}
-    if($fnReturn.CapturedModifiers -ne 0 -or $fnReturn.MediaCommand -or ![KeySwitch21.HotkeyWindow]::FunctionReturnKey($fnReturn.CapturedKey)){throw '第二欄必須送出可攔截的 F13–F24 或獨立多媒體／瀏覽器按鍵；相同 F 鍵、無訊號或只有 WM_APPCOMMAND 不支援。'}
-    $r=New-Object KeySwitch21.FunctionRowRule
-    $r.Key=$fnPlain.CapturedKey;$r.ReturnKey=$fnReturn.CapturedKey;$r.Action=$script:shortcutActions[[string]$fnAction.SelectedItem]
+    if($fnPlain.CapturedModifiers -ne 0 -or $fnReturn.CapturedModifiers -ne 0 -or $fnPlain.MediaCommand -or $fnReturn.MediaCommand){throw 'Windows 沒有收到可攔截的獨立按鍵訊號，不能反轉。'}
+    $r=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow($fnPlain.CapturedKey,$fnReturn.CapturedKey,$script:shortcutActions[[string]$fnAction.SelectedItem])
+    if(!$r){throw '需要一個 F1–F12 與一個不同的多媒體／F13–F24 訊號。兩欄相同或無訊號時，無法用軟體反轉。'}
     $next=@($script:editFn | Where-Object {$_.Key -ne $r.Key});$next+= $r
     [KeySwitch21.FunctionRowRule[]]$typed=@($next)
     $issue=[KeySwitch21.HotkeyWindow]::ValidateFunctionRows($typed,[KeySwitch21.ShortcutRule[]]@(Active-OrdinaryRules))
     if($issue){throw $issue}
-    $script:editFn=@($next | Sort-Object Key);Render-FunctionRows
+    $script:editFn=@($next | Sort-Object Key);Render-FunctionRows;$fnEnabled.Checked=$true
     $fnStatus.Text=('已辨識 {0} / {1}（VK {2:X2} / {3:X2}）。儲存才生效。' -f [KeySwitch21.HotkeyWindow]::Describe($r.Key,0),[KeySwitch21.HotkeyWindow]::Describe($r.ReturnKey,0),$r.Key,$r.ReturnKey)
     $fnPlain.SetCapture(0,0);$fnReturn.SetCapture(0,0)
   }catch{$fnStatus.Text=$_.Exception.Message}
@@ -2379,8 +2465,8 @@ $bStudio.Text=('Keyboard Studio  ·  '+(Profile-Name $script:cfg.ActiveProfile))
 
 # English preview for primary controls (legacy device error/driver strings remain Traditional Chinese).
 if($script:cfg.Language -eq 'en-US'){
-  $translations=@{'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇指定外接鍵盤。'='Reconnect, scan and select the external keyboard.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入 Windows 時啟動'='Launch at sign-in';'啟動 LAYR 時自動屏蔽'='Auto-block on launch';'選好兩把鍵盤後直接啟用；LAYR 會自動確認，不需要輸入測試文字。'='Select both keyboards and enable. LAYR verifies automatically; no typing test.';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復並離開'='Restore and exit'}
-  foreach($ctl in $f.Controls){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
+  $translations=@{'鍵盤與快捷鍵'='Keyboards and shortcuts';'裝置與偏好'='Devices and preferences';'快捷鍵與設定'='Shortcuts and settings';'內建鍵盤'='Internal keyboard';'緊急恢復'='Emergency restore';'暫停屏蔽'='Pause blocking';'功能列與 Fn'='Function keys and Fn';'重新自動辨識'='Detect again';'完成'='Done';'使用引導'='Getting started';'鍵盤切換・自訂快捷鍵'='Keyboard switching and shortcuts';'內建鍵盤（HPQ8001）'='Internal keyboard (HPQ8001)';'外接鍵盤'='External keyboard';'先斷開外接 USB／藍牙鍵盤，再掃描內建鍵盤。'='Disconnect the external keyboard, then scan.';'重新連接外接鍵盤並掃描；選擇指定外接鍵盤。'='Reconnect, scan and select the external keyboard.';'斷開後掃描'='Scan disconnected';'連接後掃描'='Scan connected';'登入 Windows 時啟動'='Launch at sign-in';'啟動 LAYR 時自動屏蔽'='Auto-block on launch';'選好兩把鍵盤後直接啟用；LAYR 會自動確認，不需要輸入測試文字。'='Select both keyboards and enable. LAYR verifies automatically; no typing test.';'啟用輸入屏蔽'='Enable blocking';'緊急恢復／暫停'='Emergency pause';'快捷鍵管理'='Shortcuts';'功能列設定'='Function row';'縮小至系統匣'='Minimize to tray';'主要支援 HP Victus 15（HPQ8001）｜其他型號尚未驗證'='Primary target: HP Victus 15 (HPQ8001); other models unverified';'開啟設定'='Open settings';'暫停功能列反轉'='Pause function row';'暫停所有自訂快捷鍵'='Pause all shortcuts';'恢復並離開'='Restore and exit'}
+  foreach($ctl in @($f.Controls)+@($homeCard.Controls)+@($deviceOptions.Controls)){if($ctl -and $translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
   foreach($ctl in $menu.Items){if($translations.ContainsKey($ctl.Text)){$ctl.Text=$translations[$ctl.Text]}}
 }
 $studio=New-Object Windows.Forms.Form
@@ -2664,8 +2750,8 @@ function Get-KeyTestSummary([uint32]$key,[uint32]$mods,$settings){
     if($r.Key -eq $key -and $r.Modifiers -eq $mods){$matches+=('一般：'+(Action-Name $r.Action)+$(if(!$settings.ShortcutsEnabled){'（已停用）'}))}
   }
   if($mods -eq 0){foreach($r in @(Get-FunctionRows $settings.FunctionRows)){
-    if($r.Key -eq $key){$matches+=('功能列：'+(Action-Name $r.Action)+$(if(!$settings.FunctionRowsEnabled){'（已停用）'}))}
-    if($r.ReturnKey -eq $key){$matches+=('Fn 返回原始 '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+$(if(!$settings.FunctionRowsEnabled){'（已停用）'}))}
+    if([KeySwitch21.HotkeyWindow]::FunctionActionKey($r) -eq $key){$matches+=('功能列：'+(Action-Name $r.Action)+$(if(!$settings.FunctionRowsEnabled){'（已停用）'}))}
+    if(!$r.MediaFirst -and $r.ReturnKey -eq $key){$matches+=('Fn 返回原始 '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+$(if(!$settings.FunctionRowsEnabled){'（已停用）'}))}
   }}
   foreach($r in @(Get-AdvancedRules $settings.AdvancedRules)){
     if($r.Key -eq $key -and $r.Modifiers -eq $mods){$matches+=('進階：'+$r.Gesture+' / '+$r.Action+$(if($r.Scope){' / '+$r.Scope})+$(if(!$settings.AdvancedEnabled){'（已停用）'}))}
@@ -3146,7 +3232,7 @@ function Get-SavedShortcutOverview($settings,[bool]$paused){
     $rows+=((L '一般' 'Ordinary')+' · '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers)+' → '+(Action-Name $r.Action)+' ['+(& $state $settings.ShortcutsEnabled)+']')
   }
   foreach($r in @(Get-FunctionRows $settings.FunctionRows)){
-    $rows+=('Fn · '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+' → '+(Action-Name $r.Action)+' / Fn: '+[KeySwitch21.HotkeyWindow]::Describe($r.ReturnKey,0)+' ['+(& $state $settings.FunctionRowsEnabled)+']')
+    $rows+=('Fn · '+[KeySwitch21.HotkeyWindow]::Describe([KeySwitch21.HotkeyWindow]::FunctionActionKey($r),0)+' → '+(Action-Name $r.Action)+' / Fn: '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+' ['+(& $state $settings.FunctionRowsEnabled)+']')
   }
   foreach($r in @(Get-AdvancedRules $settings.AdvancedRules)){
     $scope=if($r.Scope){$r.Scope}else{'Global'}
@@ -3204,7 +3290,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.0.9 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.0 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3251,7 +3337,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.0.9 Beta'
+    'LAYR 4.1.0 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3341,7 +3427,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.0.9'){
+    if($latest -gt [version]'4.1.0'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3385,7 +3471,7 @@ function New-GettingStartedDialog{
 function Open-GettingStarted{
   $guide=New-GettingStartedDialog
   try{
-    [void]$guide.ShowDialog($f)
+    [void]$guide.ShowDialog($(if($deviceOptions.Visible){$deviceOptions}else{$f}))
     $selection=[string]$guide.Tag
   }finally{$guide.Dispose()}
   if(!$selection){return}
@@ -3396,10 +3482,7 @@ function Open-GettingStarted{
       Apply-CapturePair $selection;Update-Shot -Force;State $studioStatus.Text
     }
   }elseif($selection -eq 'Studio'){Open-Studio}
-  elseif($selection -eq 'HP'){
-    Notice '請保留可用滑鼠或觸控板，先用主畫面依序斷開後掃描、連接後掃描並選擇外接鍵盤。僅 HPQ8001 內建鍵盤可試用屏蔽；先閱讀官方說明，再手動決定是否安裝選用驅動及啟用。'
-    Show-Window
-  }
+  elseif($selection -eq 'HP'){Show-Window;if(!$script:filter -and !$script:scanTask){Start-Scan 'simple'}}
 }
 
 # Auto profile selection uses the same read-only, async device snapshot and Bluetooth live proof.
@@ -3540,6 +3623,7 @@ function Sync-AutoShieldCheckbox{
   try{$autoShield.Checked=(Test-ApprovedShieldPair $script:cfg)}finally{$script:autoShieldSync=$false}
 }
 function Disable-AutoShield{
+  $script:pendingHomeApproval=$null
   $script:cfg.AutoShield=$false;$script:cfg.AutoShieldInternal='';$script:cfg.AutoShieldExternal='';$script:cfg.AutoShieldKind=''
   Sync-AutoShieldCheckbox
 }
@@ -3650,9 +3734,19 @@ $timer.Add_Tick({
         if(!$script:shotConnected){$script:shotTaskId=''}
       }
     }
-    if($script:filter){if($hard){$script:filter.NotifyDeviceChange()}else{$script:filter.NotifyTopologyChange()}}
+    if($script:filter){if($hard){$script:filter.NotifyDeviceChange()}else{$script:filter.NotifyTopologyChange()}}else{$script:homeRescanAt=[Diagnostics.Stopwatch]::GetTimestamp()+[Diagnostics.Stopwatch]::Frequency}
   }
+  if($script:filter){$script:homeRescanAt=0L}
+  if($script:homeRescanAt -gt 0 -and [Diagnostics.Stopwatch]::GetTimestamp() -ge $script:homeRescanAt -and !$script:filter -and !$script:scanTask -and !$deviceOptions.Visible -and !$script:closing){$script:homeRescanAt=0L;Start-Scan 'simple'}
   if(!$script:filter -and !$script:autoStartAttempted -and !$script:scanTask -and !$script:exitWatch -and !$script:closing){Try-AutoShield}
+  if($script:pendingHomeApproval -and $script:filter -eq $script:pendingHomeApproval -and (Can-RememberShield $script:filter (Test-Path -LiteralPath $pause))){
+    $script:pendingHomeApproval=$null
+    try{
+      $script:cfg.AutoShieldInternal=$script:cfg.Internal;$script:cfg.AutoShieldExternal=$script:cfg.External;$script:cfg.AutoShieldKind=$script:cfg.ExternalKind;$script:cfg.AutoShield=$true
+      if(!(Test-ApprovedShieldPair $script:cfg)){throw 'Auto approval pair mismatch'}
+      Save-Config;Sync-AutoShieldCheckbox
+    }catch{Disable-AutoShield;State "無法記住自動切換偏好：$_"}
+  }
   Refresh-ShieldUi
   Show-FilterNotice
   if(!$script:filter){return}
@@ -3683,7 +3777,7 @@ $timer.Add_Tick({
       State ($message+'；自動屏蔽暫停，請手動重新啟用。')
     }
     if($canClear){Clear-CompletedFilterSession $script:filter}
-    $script:filter=$null
+    $script:filter=$null;$script:pendingHomeApproval=$null
     Refresh-ShieldUi
     try{Save-Config}catch{}
     if($script:exitWatch){
@@ -3712,7 +3806,7 @@ $bScan.Add_Click({
 })
 
 
-function Start-ShieldSession([string]$a,[string]$b,[string]$kind,[switch]$Automatic){
+function Start-ShieldSession([string]$a,[string]$b,[string]$kind,[switch]$Automatic,[switch]$Remember){
   if($script:exitWatch){throw '正在等待安全退出，請稍候。'}
   if($script:filterRecoveryFailed){throw '本次工作階段曾發生解除失敗，請先重新開機。'}
   if(!$script:probeReady){throw '裝置掃描元件無法使用，請重新安裝。'}
@@ -3726,7 +3820,8 @@ function Start-ShieldSession([string]$a,[string]$b,[string]$kind,[switch]$Automa
   }else{
     $script:autoStartAttempted=$true
     $extra=if(Test-Path -LiteralPath $filterSessionFlag){"上次屏蔽工作階段未確認正常結束。請先重新開機並確認兩把鍵盤、滑鼠可用，再繼續。"+[Environment]::NewLine}else{''}
-    $answer=[Windows.Forms.MessageBox]::Show(($extra+"測試版只屏蔽 HPQ8001 內建鍵盤輸入，不停用裝置。所選模式：$kind。請確定外接鍵盤、滑鼠或觸控板可用。藍牙只有即時連線確認且驅動辨識相符時才啟用。Interception 舊版驅動可能使裝置失效至重開機或影響遊戲反作弊。是否啟用自動安全確認？"),'安全確認','YesNo','Warning')
+    $rememberText=if($Remember){"本次通過裝置安全檢查後，會記住此組合，下次開啟 LAYR 自動切換。"+[Environment]::NewLine}else{''}
+    $answer=[Windows.Forms.MessageBox]::Show(($extra+$rememberText+"測試版只屏蔽 HPQ8001 內建鍵盤輸入，不停用裝置。所選模式：$kind。請確定外接鍵盤、滑鼠或觸控板可用。藍牙只有即時連線確認且驅動辨識相符時才啟用。Interception 舊版驅動可能使裝置失效至重開機或影響遊戲反作弊。是否啟用自動安全確認？"),'安全確認','YesNo','Warning')
     if($answer -ne 'Yes'){return}
     $script:cfg.Internal=$a;$script:cfg.External=$b;$script:cfg.ExternalKind=$kind;$script:cfg.Armed=$false
     if(!(Test-ApprovedShieldPair $script:cfg)){Disable-AutoShield}
@@ -3740,6 +3835,7 @@ function Start-ShieldSession([string]$a,[string]$b,[string]$kind,[switch]$Automa
   $script:filter=$session;$script:filterLast=''
   $script:autoShieldSession=[bool]$Automatic;$script:autoStartAttempted=$true
   $session.Start();$script:armed=$true
+  if($Remember -and !$Automatic){$script:pendingHomeApproval=$session}
   Refresh-ShieldUi
   State '正在檢查過濾驅動及指定鍵盤…'
 }
@@ -3753,15 +3849,29 @@ function Try-AutoShield{
   try{Start-ShieldSession ([string]$script:cfg.Internal) ([string]$script:cfg.External) ([string]$script:cfg.ExternalKind) -Automatic}
   catch{State "自動屏蔽未啟用：$($_.Exception.Message)";Show-Window;Queue-KeyboardNotice ([pscustomobject]@{Title='自動屏蔽未啟用';Detail=$_.Exception.Message;IsFailure=$true})}
 }
+function Show-DeviceOptions{
+  if($deviceOptions.Visible){$deviceOptions.Activate();return}
+  $deviceOptions.DialogResult=[Windows.Forms.DialogResult]::None
+  [void]$deviceOptions.ShowDialog($f);Refresh-ShieldUi
+}
+$bOptions.Add_Click({Show-DeviceOptions})
+$bOptionsClose.Add_Click({$deviceOptions.DialogResult=[Windows.Forms.DialogResult]::OK})
+$bIdentify.Add_Click({if(!$script:filter -and !$script:scanTask){Start-Scan 'simple'}})
+$bPauseShield.Add_Click({Pause-UI;Refresh-ShieldUi})
 $bArm.Add_Click({
-  # An active or stopping session is not an activation error. Keep its actual state.
-  if($script:filter){
-    State ([string]$script:filter.Status);Refresh-ShieldUi;return
-  }
-  if($script:scanTask){State '正在掃描裝置，完成後再啟用。';Refresh-ShieldUi;return}
+  if($script:filter -or $script:scanTask -or $script:closing){Refresh-ShieldUi;return}
   try{
-    if(!$in.SelectedItem -or !$ex.SelectedItem){throw '請先選擇兩個鍵盤。'}
-    Start-ShieldSession $in.SelectedItem.Id $ex.SelectedItem.Id $ex.SelectedItem.Kind
+    $action=Home-Action (Read-ShieldUiState) ([bool]$in.SelectedItem) ([bool]$ex.SelectedItem) (Test-Path -LiteralPath (Join-Path $dir 'interception.dll')) $script:homeScanState
+    switch($action){
+      'Scan'{Start-Scan 'simple'}
+      'Choose'{Show-DeviceOptions}
+      'Driver'{
+        if([Windows.Forms.MessageBox]::Show('LAYR 將先安全關閉，再開啟選用鍵盤驅動安裝程式。此第三方驅動可能與 Windows 11 不相容；完成後須重新開機。快捷鍵不需要此驅動。是否繼續？','鍵盤支援','YesNo','Warning') -eq 'Yes'){
+          $script:driverInstallRequested=$true;$script:closing=$true;$f.Close()
+        }
+      }
+      'Enable'{Start-ShieldSession $in.SelectedItem.Id $ex.SelectedItem.Id $ex.SelectedItem.Kind -Remember}
+    }
   }catch{State "無法啟用：$($_.Exception.Message)";Queue-KeyboardNotice ([pscustomobject]@{Title='無法啟用屏蔽';Detail=$_.Exception.Message;IsFailure=$true})}
 })
 $autoShield.Add_CheckedChanged({
@@ -3785,7 +3895,7 @@ $startup.Add_CheckedChanged({
 $bStop.Add_Click({Pause-UI -All})
 $mStop.Add_Click({Pause-UI -All})
 $mShieldOnly.Add_Click({Pause-UI;Refresh-ShieldUi})
-$bHide.Add_Click({$f.Hide()})
+$bHide.Add_Click({$deviceOptions.DialogResult=[Windows.Forms.DialogResult]::OK;$f.Hide()})
 $mOpen.Add_Click({Show-Window;Refresh-ShieldUi;if($script:filter){State ([string]$script:filter.Status)}})
 $mBackups.Add_Click({
   try{
@@ -3880,12 +3990,12 @@ $f.Add_FormClosing({
 })
 try{
   if(Test-Path -LiteralPath $journal){Stop-Auto}
-  Start-Scan 'saved'
+  Start-Scan 'simple'
 }catch{State "初始化不完整：$($_.Exception.Message)"}
 $timer.Start()
 try{
   # A tray-only context starts hidden if login auto-start was requested.
-  $f.Add_Shown({if($AtLogon -and ($script:armed -or (Test-ApprovedShieldPair $script:cfg) -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}elseif(!$AtLogon -and !$script:cfg.OnboardingSeen){try{Open-GettingStarted}catch{State "無法開啟首次使用引導：$_"}}})
+  $f.Add_Shown({if($AtLogon -and ($script:armed -or (Test-ApprovedShieldPair $script:cfg) -or [bool]$script:cfg.AdvancedEnabled -or [bool]$script:cfg.FunctionRowsEnabled -or ([bool]$script:cfg.ShortcutsEnabled -and @($script:cfg.ShortcutRules).Count -gt 0))){$f.Hide()}elseif(!$AtLogon -and !$script:cfg.OnboardingSeen){$script:cfg.OnboardingSeen=$true;try{Save-Config}catch{}}})
   if($script:cfg.AutoUpdate){Start-ReleaseCheck}
   [Windows.Forms.Application]::Run($f)
 }finally{
@@ -3894,9 +4004,17 @@ try{
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$diagTimer.Stop();$diagTimer.Dispose();$studio.Dispose()
-  $shotForm.Dispose();$fnForm.Dispose();$pairMenu.Dispose();$templateMenu.Dispose()
+  $shotForm.Dispose();$fnForm.Dispose();$deviceOptions.Dispose();$pairMenu.Dispose();$templateMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
   try{With-Lock {Restore-Inner}}catch{Log "Final recovery error: $_"}
   $uiMutex.ReleaseMutex();$uiMutex.Dispose()
+}
+
+if($script:driverInstallRequested){
+  try{
+    $driverSetup=Join-Path $dir 'DriverSetup.ps1'
+    if(!(Test-Path -LiteralPath $driverSetup) -or ((Get-Item -LiteralPath $driverSetup).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Driver setup unavailable'}
+    Start-Process -FilePath $ps -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -File "'+$driverSetup+'"')
+  }catch{Notice "無法開啟鍵盤支援安裝：$_" 'Error'}
 }
