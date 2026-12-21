@@ -426,7 +426,7 @@ function Name-Control($control,[string]$zh,[string]$en){
   $control.AccessibleName=if($script:cfg.Language -eq 'en-US'){$en}else{$zh}
 }
 $f=New-Object Windows.Forms.Form
-$f.Text='LAYR 4.1.0 Beta | 鍵盤管理'
+$f.Text='LAYR 4.1.1 Beta | 鍵盤管理'
 $f.ClientSize=New-Object Drawing.Size(650,534)
 $f.FormBorderStyle='FixedSingle';$f.MaximizeBox=$false
 $f.StartPosition='CenterScreen'
@@ -480,7 +480,7 @@ $title=Label 'LAYR' 83 14 380 44
 $title.Font=New-Object Drawing.Font('Segoe UI',25,[Drawing.FontStyle]::Bold)
 $sub=Label '鍵盤與快捷鍵' 85 58 370 23
 $sub.ForeColor=$muted
-$ver=Label '4.1.0 Beta' 500 29 126 26
+$ver=Label '4.1.1 Beta' 500 29 126 26
 $ver.TextAlign='MiddleRight';$ver.ForeColor=$muted
 # The dashboard has one primary action, a live status card and a permanent escape route.
 $homeCard=New-Object Windows.Forms.Panel
@@ -876,7 +876,7 @@ namespace KeySwitch21 {
       if(Focused && m.Msg==0x0319) {
         int cmd=(int)((m.LParam.ToInt64()>>16)&0xFFF);
         uint key=0;
-        switch(cmd){case 8:key=173;break;case 9:key=174;break;case 10:key=175;break;case 11:key=176;break;case 12:key=177;break;case 13:key=178;break;case 14:key=179;break;}
+        switch(cmd){case 8:key=173;break;case 9:key=174;break;case 10:key=175;break;case 11:key=176;break;case 12:key=177;break;case 13:key=178;break;case 14:key=179;break;case 15:key=180;break;case 16:key=181;break;case 17:key=182;break;case 18:key=183;break;}
         if(key!=0){
           if(ProbeOnly){if(CapturedKey==0){MediaCommand=true;Text="僅多媒體指令，等待實體按鍵";}}
           else{SetCapture(key,0);MediaCommand=true;Text+="（可能僅為多媒體事件）";}
@@ -891,6 +891,8 @@ namespace KeySwitch21 {
     public uint ReturnKey {get;set;}
     public bool MediaFirst {get;set;}
     public string Action {get;set;}
+    public string Payload {get;set;}
+    public string AppName {get;set;}
   }
   // Opt-in software Fn inversion. Only the explicitly selected F/media keys are inspected;
   // ordinary text, modifiers and injected events are never collected or stored.
@@ -1026,6 +1028,7 @@ namespace KeySwitch21 {
     public string Action {get;set;}
     public string Payload {get;set;}
     public string Scope {get;set;}
+    public string AppName {get;set;}
   }
   public sealed class GestureState {
     public const int DoubleMs=420, HoldMs=650;
@@ -1272,9 +1275,15 @@ namespace KeySwitch21 {
     int fnGeneration;
     public static bool FunctionReturnKey(uint key) {return (key>=124&&key<=135)||(key>=166&&key<=183);}
     public static FunctionRowRule CalibrateFunctionRow(uint plain,uint fn,string action){
-      if(!AllowedAction(action))return null;
-      if(plain>=112&&plain<=123&&FunctionReturnKey(fn))return new FunctionRowRule{Key=plain,ReturnKey=fn,Action=action,MediaFirst=false};
-      if(fn>=112&&fn<=123&&FunctionReturnKey(plain))return new FunctionRowRule{Key=fn,ReturnKey=plain,Action=action,MediaFirst=true};
+      return CalibrateFunctionRow(plain,fn,action,"");
+    }
+    public static bool ValidFunctionAction(string action,string payload){
+      return action=="LaunchApp"?ValidAppId(payload):AllowedAction(action)&&String.IsNullOrEmpty(payload);
+    }
+    public static FunctionRowRule CalibrateFunctionRow(uint plain,uint fn,string action,string payload){
+      if(!ValidFunctionAction(action,payload))return null;
+      if(plain>=112&&plain<=123&&FunctionReturnKey(fn))return new FunctionRowRule{Key=plain,ReturnKey=fn,Action=action,Payload=payload,MediaFirst=false};
+      if(fn>=112&&fn<=123&&FunctionReturnKey(plain))return new FunctionRowRule{Key=fn,ReturnKey=plain,Action=action,Payload=payload,MediaFirst=true};
       return null;
     }
     public static uint[] FunctionInterceptKeys(FunctionRowRule row){
@@ -1288,7 +1297,7 @@ namespace KeySwitch21 {
       if(rows==null||rows.Length>12)return "功能列最多 12 組。";
       var used=new HashSet<uint>();
       foreach(var r in rows) {
-        if(r==null||r.Key<112||r.Key>123||!FunctionReturnKey(r.ReturnKey)||!AllowedAction(r.Action))
+        if(r==null||r.Key<112||r.Key>123||!FunctionReturnKey(r.ReturnKey)||!ValidFunctionAction(r.Action,r.Payload))
           return "必須選擇 F1–F12，並辨識不同的 F13–F24 或多媒體實體按鍵與有效動作。";
         if(!used.Add(r.Key)||!used.Add(r.ReturnKey))return "功能列或 Fn 輸出重複；無法安全區分。";
       }
@@ -1302,7 +1311,7 @@ namespace KeySwitch21 {
       if(error!=null){LastReport+="；功能列未套用："+error;return false;}
       if(rows.Length==0)return true;
       foreach(var row in rows){
-        fnRows.Add(FunctionActionKey(row),new FunctionRowRule{Key=row.Key,ReturnKey=row.ReturnKey,Action=row.Action,MediaFirst=row.MediaFirst});
+        fnRows.Add(FunctionActionKey(row),new FunctionRowRule{Key=row.Key,ReturnKey=row.ReturnKey,Action=row.Action,Payload=row.Payload,MediaFirst=row.MediaFirst});
         if(!row.MediaFirst)fnReturns.Add(row.ReturnKey,row.Key);
       }
       fnHook=new FunctionRowHook(rows,Handle,fnGeneration);
@@ -1907,7 +1916,7 @@ namespace KeySwitch21 {
       if(m.Msg==0x8042){
         if(probeHook!=null&&m.LParam.ToInt32()==probeGeneration){
           CaptureBox box=probePlain!=null&&probePlain.Focused?probePlain:probeReturn!=null&&probeReturn.Focused?probeReturn:null;
-          if(box!=null){uint key=(uint)m.WParam.ToInt32();box.SetCapture(key,0);box.Text+=String.Format(" (VK {0:X2})",key);}
+          if(box!=null){uint key=(uint)m.WParam.ToInt32();box.SetCapture(key,0);}
         }
         return;
       }
@@ -1916,7 +1925,7 @@ namespace KeySwitch21 {
           uint key=(uint)m.WParam.ToInt32(), original;
           FunctionRowRule row;
           try{
-            if(fnRows.TryGetValue(key,out row))RunAction(row.Action);
+            if(fnRows.TryGetValue(key,out row)){if(row.Action=="LaunchApp")LaunchInstalledAppAsDesktopUser(row.Payload);else RunAction(row.Action);}
             else if(fnReturns.TryGetValue(key,out original))SendFunction(original);
           }catch(Exception e){StopFunctionRows();LastReport="功能列反轉已停止："+e.Message;MessageBox.Show(LastReport,"LAYR 功能列");}
         }
@@ -2225,8 +2234,8 @@ $shotSave.Add_Click({
   if([KeySwitch21.HotkeyWindow]::SaveCapture()){$shotStatus.Text="已儲存：$([KeySwitch21.HotkeyWindow]::LastSavedPath)"}else{$shotStatus.Text=[KeySwitch21.HotkeyWindow]::LastCaptureError}
 })
 $shotClose.Add_Click({$shotForm.DialogResult=[Windows.Forms.DialogResult]::Cancel})
-$bShot.Add_Click({Open-Shot})
-$mShot.Add_Click({Open-Shot})
+$bShot.Add_Click({Open-Studio})
+$mShot.Add_Click({Open-Studio})
 function Open-CaptureFolder{
   $folder=[KeySwitch21.HotkeyWindow]::ConfiguredScreenshotsFolder()
   if(![KeySwitch21.HotkeyWindow]::CustomCaptureFolder){[void][IO.Directory]::CreateDirectory($folder)}
@@ -2303,6 +2312,10 @@ Name-Control $fnAction '功能列動作' 'Function-row action'
 Name-Control $fnStatus '功能列狀態' 'Function-row status'
 $fnForm.CancelButton=$fnCancel
 $script:editFn=@()
+function Clean-AppLabel($name){
+  if($name -isnot [string]){return ''}
+  return (($name -replace '[\p{C}]',' ').Trim().Substring(0,[Math]::Min(100,($name -replace '[\p{C}]',' ').Trim().Length)))
+}
 function Get-FunctionRows($source){
   $result=New-Object 'System.Collections.Generic.List[KeySwitch21.FunctionRowRule]'
   foreach($entry in @($source)){
@@ -2311,6 +2324,8 @@ function Get-FunctionRows($source){
     $r.Key=[uint32]$entry.Key;$r.ReturnKey=[uint32]$entry.ReturnKey;$r.Action=[string]$entry.Action
     if($entry.PSObject.Properties['MediaFirst'] -and $entry.MediaFirst -isnot [bool]){throw '功能列方向不合法。'}
     $r.MediaFirst=($entry.MediaFirst -is [bool] -and $entry.MediaFirst)
+    if($entry.PSObject.Properties['Payload'] -and $null -ne $entry.Payload -and $entry.Payload -isnot [string]){throw '無效的功能列應用程式。'}
+    $r.Payload=[string]$entry.Payload;$r.AppName=Clean-AppLabel $entry.AppName
     $result.Add($r)
   }
   return $result.ToArray()
@@ -2401,8 +2416,8 @@ $fnApply.Add_Click({
   }catch{$fnStatus.Text=$_.Exception.Message}
 })
 $fnCancel.Add_Click({$fnForm.DialogResult=[Windows.Forms.DialogResult]::Cancel})
-$bFn.Add_Click({Open-FunctionRows})
-$mFn.Add_Click({Open-FunctionRows})
+$bFn.Add_Click({Open-QuickEditor 'Fn' $null})
+$mFn.Add_Click({Open-QuickEditor 'Fn' $null})
 $mFnOff.Add_Click({
   try{$script:cfg.FunctionRowsEnabled=$false;Update-Shot -Force;Save-Config;State '功能列反轉已暫停，原按鍵恢復。'}catch{State "無法儲存功能列設定：$_"}
 })
@@ -2415,7 +2430,7 @@ function Get-AdvancedRules($source){
     if($null -eq $entry){continue}
     $r=New-Object KeySwitch21.AdvancedRule
     $r.Key=[uint32]$entry.Key;$r.Modifiers=[uint32]$entry.Modifiers
-    $r.Gesture=[string]$entry.Gesture;$r.Action=[string]$entry.Action;$r.Payload=[string]$entry.Payload;$r.Scope=[string]$entry.Scope
+    $r.Gesture=[string]$entry.Gesture;$r.Action=[string]$entry.Action;$r.Payload=[string]$entry.Payload;$r.Scope=[string]$entry.Scope;$r.AppName=Clean-AppLabel $entry.AppName
     $result.Add($r)
   }
   return $result.ToArray()
@@ -2502,6 +2517,7 @@ function Studio-Capture($parent,$x,$y,$w){
   if($script:shotHelper){$o=New-Object KeySwitch21.CaptureBox}else{$o=New-Object Windows.Forms.TextBox;$o.Enabled=$false}
   $o.Location=New-Object Drawing.Point($x,$y);$o.Size=New-Object Drawing.Size($w,30);$o.BackColor=$surface;$o.ForeColor=$ink;$parent.Controls.Add($o);$o
 }
+$quickTab=Studio-Tab (L '快速設定' 'Quick setup')
 $visualTab=Studio-Tab (L '鍵盤配置' 'Keyboard')
 $profileTab=Studio-Tab (L '設定檔' 'Profiles')
 $advancedTab=Studio-Tab (L '進階快捷鍵' 'Advanced')
@@ -2781,8 +2797,8 @@ function Apply-CapturePair([string]$mode){
 $pairMenu=New-Object Windows.Forms.ContextMenuStrip
 $nativePair=$pairMenu.Items.Add((L 'Ins 剪取工具／Win + Ins 直接存檔' 'Ins Snipping Tool / Win + Ins save'))
 $directPair=$pairMenu.Items.Add((L 'Ins 全螢幕複製／Win + Ins 直接存檔' 'Ins copy full screen / Win + Ins save'))
-$nativePair.Add_Click({Apply-CapturePair 'Snip'})
-$directPair.Add_Click({Apply-CapturePair 'Clipboard'})
+$nativePair.Add_Click({Apply-CapturePair 'Snip';Refresh-Quick})
+$directPair.Add_Click({Apply-CapturePair 'Clipboard';Refresh-Quick})
 $vPair.Add_Click({$pairMenu.Show($vPair,(New-Object Drawing.Point(0,$vPair.Height)))})
 $vSave.Add_Click({
   try{
@@ -2810,7 +2826,7 @@ $vEnabled.Add_Click({
 })
 $vFn.Add_Click({
   # Keep Studio's editing boundary across the nested modal.
-  try{Open-FunctionRows}finally{$script:shortcutEditing=$true;if($script:shotHelper){$script:shotHelper.Stop()};Refresh-Visual}
+  try{Open-QuickEditor 'Fn' $null}finally{$script:shortcutEditing=$true;if($script:shotHelper){$script:shotHelper.Stop()};Refresh-Visual}
 })
 # Profiles
 $null=Studio-Label $profileTab (L '鍵盤設定檔' 'Keyboard profiles') 18 18 790 34
@@ -2992,7 +3008,7 @@ $pExport.Add_Click({
       Store-ActiveProfile;$p=Find-Profile $script:cfg.ActiveProfile
       # Exclude attached device identities, enable flags and local paths/quick text from portable files by default.
       $portable=@($p.AdvancedRules | Where-Object {$_.Action -notin @('Launch','LaunchApp','Text')})
-      $out=[pscustomobject]@{Schema='KeyRelay.Profile.1';Name=$p.Name;ShortcutRules=@($p.ShortcutRules);FunctionRows=@($p.FunctionRows);AdvancedRules=$portable}
+      $out=[pscustomobject]@{Schema='KeyRelay.Profile.1';Name=$p.Name;ShortcutRules=@($p.ShortcutRules);FunctionRows=@($p.FunctionRows | Where-Object {$_.Action -ne 'LaunchApp'});AdvancedRules=$portable}
       $out | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $dlg.FileName -Encoding UTF8
       $studioStatus.Text=(L '已匯出（排除啟動路徑與快捷文字）。' 'Exported (launch paths and quick text excluded).')
     }
@@ -3007,7 +3023,7 @@ $pImport.Add_Click({
     if($data.Schema -ne 'KeyRelay.Profile.1'){throw 'Unsupported profile schema.'}
     $name=([string]$data.Name).Trim();if(@($script:cfg.Profiles | Where-Object {$_.Name -eq $name}).Count){$name=($name.Substring(0,[Math]::Min(25,$name.Length))+' imported '+(Get-Date -Format 'HHmmss'))}
     Validate-ProfileName $name
-    $normal=@(Get-ShortcutRules $data.ShortcutRules);$fnrows=@(Get-FunctionRows $data.FunctionRows)
+    $normal=@(Get-ShortcutRules $data.ShortcutRules);$fnrows=@(Get-FunctionRows @($data.FunctionRows | Where-Object {$_.Action -ne 'LaunchApp'}))
     $adv=@(Get-AdvancedRules @($data.AdvancedRules | Where-Object {$_.Action -notin @('Launch','LaunchApp','Text')}))
     Validate-ProfileRules $normal $fnrows $adv
     $p=New-Profile $name $false;$p.ShortcutRules=$normal;$p.FunctionRows=$fnrows;$p.AdvancedRules=$adv
@@ -3119,7 +3135,7 @@ $aList.Add_SelectedIndexChanged({
   if($idx -ge 0){$r=$script:editAdv[$idx];$aCapture.SetCapture($r.Key,$r.Modifiers);$aGesture.SelectedItem=$r.Gesture;$aAction.SelectedItem=Advanced-Name $r.Action;$aScope.Text=$r.Scope;$aPayload.Text=$r.Payload}
 })
 $script:appScanTask=$null
-function Open-InstalledAppPicker{
+function Open-InstalledAppPicker($owner=$studio){
   $dlg=New-Object Windows.Forms.Form
   $dlg.Text=(L 'LAYR｜選擇已安裝的應用程式' 'LAYR | Choose installed app')
   $dlg.ClientSize=New-Object Drawing.Size(540,440);$dlg.StartPosition='CenterParent'
@@ -3162,7 +3178,7 @@ function Open-InstalledAppPicker{
       }
     }.GetNewClosure())
     $clock.Start()
-    if($dlg.ShowDialog($studio) -eq 'OK' -and $list.SelectedItem){return $list.SelectedItem}
+    if($dlg.ShowDialog($owner) -eq 'OK' -and $list.SelectedItem){return $list.SelectedItem}
   }finally{$clock.Stop();$clock.Dispose();$dlg.Dispose()}
 }
 $aAction.Add_SelectedIndexChanged({
@@ -3192,6 +3208,243 @@ $aApply.Add_Click({
     $studioStatus.Text=(L '已儲存，關閉工作室後生效。' 'Saved. Applies when Studio closes.')
   }catch{$studioStatus.Text=$_.Exception.Message}
 })
+# Everyday setup: one editor, one save, no manual VK codes or redundant enable button.
+$quickHeading=Studio-Label $quickTab (L '讓鍵盤照你的方式運作' 'Make your keyboard work your way') 18 16 808 36
+$quickHeading.Font=New-Object Drawing.Font('Microsoft JhengHei UI',16,[Drawing.FontStyle]::Bold)
+$null=Studio-Label $quickTab (L '選擇想做的事，設定一次即可。' 'Choose what you want to do. Set it up once.') 18 57 808 27
+$qAdd=Studio-Button $quickTab (L '＋ 新增快捷鍵' '+ Add shortcut') 18 94 258 52
+$qFn=Studio-Button $quickTab (L '設定 F1–F12 功能' 'Set F1–F12 functions') 290 94 260 52
+$qPair=Studio-Button $quickTab (L '快速設定截圖鍵' 'Set screenshot keys') 564 94 262 52
+Style-Button $qAdd $true
+$null=Studio-Label $quickTab (L '已設定的快捷鍵' 'Your shortcuts') 18 168 808 26
+$qList=New-Object Windows.Forms.ListView
+$qList.View='Details';$qList.FullRowSelect=$true;$qList.MultiSelect=$false;$qList.HideSelection=$false
+$qList.Location=New-Object Drawing.Point(18,200);$qList.Size=New-Object Drawing.Size(808,248);$qList.BackColor=$surface;$qList.ForeColor=$ink
+[void]$qList.Columns.Add((L '按鍵' 'Key'),190);[void]$qList.Columns.Add((L '功能' 'Action'),372);[void]$qList.Columns.Add((L '狀態' 'Status'),220)
+$quickTab.Controls.Add($qList);Name-Control $qList '已設定快捷鍵及功能鍵' 'Configured shortcuts and function keys'
+$qEdit=Studio-Button $quickTab (L '修改選取的功能' 'Change selected action') 18 462 245 40
+$qRemove=Studio-Button $quickTab (L '移除選取' 'Remove selected') 275 462 160 40
+$qScope=Studio-Label $quickTab '' 18 514 808 38
+function Quick-ActionName($r){
+  if($r.Action -eq 'LaunchApp'){return ((L '開啟應用程式：' 'Open app: ')+$(if($r.AppName){$r.AppName}else{$r.Payload}))}
+  return (Action-Name $r.Action)
+}
+function Refresh-Quick{
+  if(!$qList){return}
+  $qList.Items.Clear()
+  $paused=Test-Path -LiteralPath $fnPause
+  foreach($type in @('Shortcut','Fn','App')){
+    $rules=switch($type){
+      'Shortcut'{Get-ShortcutRules $script:cfg.ShortcutRules}
+      'Fn'{Get-FunctionRows $script:cfg.FunctionRows}
+      'App'{Get-AdvancedRules $script:cfg.AdvancedRules | Where-Object {$_.Gesture -eq 'Press' -and !$_.Scope -and $_.Action -eq 'LaunchApp'}}
+    }
+    $enabled=switch($type){'Shortcut'{$script:cfg.ShortcutsEnabled};'Fn'{$script:cfg.FunctionRowsEnabled};'App'{$script:cfg.AdvancedEnabled}}
+    foreach($r in @($rules)){
+      if(!$r){continue}
+      $key=if($type -eq 'Fn'){[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)}else{[KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers)}
+      $item=New-Object Windows.Forms.ListViewItem($key)
+      [void]$item.SubItems.Add((Quick-ActionName $r))
+      $status=if($paused -or !$enabled){L '已暫停' 'Paused'}else{L '已儲存' 'Saved'}
+      if($type -eq 'Fn'){$status+=' · Fn + '+$key}
+      [void]$item.SubItems.Add($status)
+      $item.Tag=[pscustomobject]@{Kind=$type;Rule=$r}
+      [void]$qList.Items.Add($item)
+    }
+  }
+  $qEdit.Enabled=$false;$qRemove.Enabled=$false
+  $qScope.Text=if($script:cfg.ShotOnlyUSB){L '依既有設定，只在指定外接鍵盤連線時啟用。' 'Uses your existing external-keyboard connection restriction.'}else{L '設定適用於所有連線鍵盤。關閉工作室後生效。' 'Applies to all connected keyboards. Takes effect after closing Studio.'}
+}
+function Get-QuickSelection{
+  if($qList.SelectedItems.Count -eq 1){return $qList.SelectedItems[0].Tag}
+}
+# Build a complete candidate configuration, without changing any saved preference.
+# Only simple rows may be replaced; double/hold/scoped rules remain in Advanced.
+function New-QuickPlan($settings,[string]$kind,[uint32]$key,[uint32]$mods,[uint32]$other,[string]$action,[string]$payload,[string]$appName=''){
+  $normal=@(Get-ShortcutRules $settings.ShortcutRules)
+  $fn=@(Get-FunctionRows $settings.FunctionRows)
+  $adv=@(Get-AdvancedRules $settings.AdvancedRules)
+  $normalOn=[bool]$settings.ShortcutsEnabled;$fnOn=[bool]$settings.FunctionRowsEnabled;$advOn=[bool]$settings.AdvancedEnabled
+  $replace=$false
+  if($kind -eq 'Fn'){
+    if($mods){throw '功能鍵請不要另外按 Ctrl、Alt、Shift 或 Win。'}
+    $r=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow($key,$other,$action,$payload)
+    if(!$r){throw '沒有辨識到兩種不同訊號。請使用同一顆 F1–F12，分別單按及 Fn 加該鍵；若仍相同或沒反應，這把鍵盤不支援軟體反轉。'}
+    $replace=@($fn | Where-Object {$_.Key -eq $r.Key}).Count -gt 0
+    $r.AppName=if($action -eq 'LaunchApp'){Clean-AppLabel $appName}else{''}
+    $fn=@($fn | Where-Object {$_.Key -ne $r.Key})+@($r);$fnOn=$true
+  }elseif($kind -eq 'Shortcut'){
+    if(![KeySwitch21.HotkeyWindow]::AllowedKey($key,$mods)){throw '這個按鍵不適合全域快捷鍵。請選功能鍵、Ins、多媒體鍵，或搭配 Ctrl、Alt、Win 的組合。'}
+    $matching=@($normal | Where-Object {$_.Key -eq $key -and $_.Modifiers -eq $mods})
+    $apps=@($adv | Where-Object {$_.Key -eq $key -and $_.Modifiers -eq $mods -and $_.Gesture -eq 'Press' -and !$_.Scope -and $_.Action -eq 'LaunchApp'})
+    $replace=($matching.Count+$apps.Count -gt 0)
+    $normal=@($normal | Where-Object {!($_.Key -eq $key -and $_.Modifiers -eq $mods)})
+    $adv=@($adv | Where-Object {!($_.Key -eq $key -and $_.Modifiers -eq $mods -and $_.Gesture -eq 'Press' -and !$_.Scope -and $_.Action -eq 'LaunchApp')})
+    if($action -eq 'LaunchApp'){
+      $r=New-Object KeySwitch21.AdvancedRule;$r.Key=$key;$r.Modifiers=$mods;$r.Gesture='Press';$r.Action='LaunchApp';$r.Payload=$payload;$r.Scope='';$r.AppName=Clean-AppLabel $appName
+      $adv+= $r;$advOn=$true
+    }else{
+      if($payload){throw 'Unexpected shortcut payload.'}
+      $r=New-Object KeySwitch21.ShortcutRule;$r.Key=$key;$r.Modifiers=$mods;$r.Action=$action
+      $normal+= $r;$normalOn=$true
+    }
+  }else{throw 'Unknown shortcut type.'}
+  Validate-ProfileRules $normal $fn $adv
+  [pscustomobject]@{ShortcutRules=$normal;FunctionRows=$fn;AdvancedRules=$adv;ShortcutsEnabled=$normalOn;FunctionRowsEnabled=$fnOn;AdvancedEnabled=$advOn;Replace=$replace}
+}
+function Save-QuickPlan($plan){
+  # Snapshot all edited properties for atomic in-memory rollback on persistence failure.
+  $keys=@('ShortcutRules','FunctionRows','AdvancedRules','ShortcutsEnabled','FunctionRowsEnabled','AdvancedEnabled')
+  $previous=@{};foreach($key in $keys){$previous[$key]=$script:cfg.$key}
+  try{foreach($key in $keys){$script:cfg.$key=$plan.$key};Save-Config}
+  catch{foreach($key in $keys){$script:cfg.$key=$previous[$key]};Store-ActiveProfile;throw}
+  $script:visualUndo=$null;$script:advancedUndo=$null
+}
+function Remove-QuickSelection($entry){
+  if(!$entry){return}
+  $r=$entry.Rule;$plan=[pscustomobject]@{
+    ShortcutRules=@(Get-ShortcutRules $script:cfg.ShortcutRules);FunctionRows=@(Get-FunctionRows $script:cfg.FunctionRows);AdvancedRules=@(Get-AdvancedRules $script:cfg.AdvancedRules)
+    ShortcutsEnabled=$script:cfg.ShortcutsEnabled;FunctionRowsEnabled=$script:cfg.FunctionRowsEnabled;AdvancedEnabled=$script:cfg.AdvancedEnabled
+  }
+  switch($entry.Kind){
+    'Shortcut'{$plan.ShortcutRules=@($plan.ShortcutRules | Where-Object {!($_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers -and $_.Action -eq $r.Action)})}
+    'Fn'{$plan.FunctionRows=@($plan.FunctionRows | Where-Object {!($_.Key -eq $r.Key -and $_.ReturnKey -eq $r.ReturnKey -and $_.MediaFirst -eq $r.MediaFirst -and $_.Action -eq $r.Action -and $_.Payload -eq $r.Payload)})}
+    'App'{$plan.AdvancedRules=@($plan.AdvancedRules | Where-Object {!($_.Key -eq $r.Key -and $_.Modifiers -eq $r.Modifiers -and $_.Gesture -eq 'Press' -and !$_.Scope -and $_.Action -eq 'LaunchApp' -and $_.Payload -eq $r.Payload)})}
+    default{throw 'Unknown shortcut type.'}
+  }
+  Save-QuickPlan $plan
+}
+# Stable modal controls; capture and app picker run only in this explicit editing session.
+$quickForm=New-Object Windows.Forms.Form
+$quickForm.Text='LAYR | 快速設定';$quickForm.ClientSize=New-Object Drawing.Size(610,484)
+$quickForm.StartPosition='CenterParent';$quickForm.Font=$f.Font;$quickForm.BackColor=$baseColor;$quickForm.ForeColor=$ink;$quickForm.AutoScaleMode='Dpi';$quickForm.MinimizeBox=$false
+Enable-WindowFit $quickForm
+$qeTitle=Studio-Label $quickForm '' 24 18 562 36
+$qeTitle.Font=New-Object Drawing.Font('Microsoft JhengHei UI',16,[Drawing.FontStyle]::Bold)
+$qeHelp=Studio-Label $quickForm '' 24 58 562 47
+$qeKeyLabel=Studio-Label $quickForm '' 24 111 562 25
+$qeKey=Studio-Capture $quickForm 24 140 562
+$qeOtherLabel=Studio-Label $quickForm (L '② 按住 Fn，再按剛剛同一顆鍵' '② Hold Fn and press the same key') 24 182 562 25
+$qeOther=Studio-Capture $quickForm 24 211 562
+$qeActionLabel=Studio-Label $quickForm '' 24 251 562 25
+$qeActions=@($script:shortcutActions.Keys)+@((L '開啟應用程式…' 'Open an app…'))
+$qeAction=Studio-Combo $quickForm 24 280 388 $qeActions
+$qePick=Studio-Button $quickForm (L '選擇應用程式' 'Choose app') 424 278 162 34
+$qePreview=Studio-Label $quickForm '' 24 326 562 52
+$qeStatus=Studio-Label $quickForm '' 24 383 562 43
+$qeSave=Studio-Button $quickForm (L '儲存' 'Save') 24 436 268 36
+Style-Button $qeSave $true
+$qeCancel=Studio-Button $quickForm (L '取消' 'Cancel') 440 436 146 36
+$quickForm.CancelButton=$qeCancel
+Name-Control $qeKey '按下想設定的快捷鍵' 'Press the shortcut you want'
+Name-Control $qeOther '按住 Fn 再按同一顆鍵' 'Hold Fn and press the same key'
+$script:qeKind='Shortcut';$script:qeApp='';$script:qeAppName='';$script:qeSelected=$null;$script:qeInitializing=$false;$script:qeProbeOk=$false;$script:qePauseAtOpen=0L
+function Get-QuickAction{
+  if($qeAction.SelectedIndex -lt 0){return $null}
+  if($qeAction.SelectedIndex -eq ($qeActions.Count-1)){return 'LaunchApp'}
+  return $script:shortcutActions[[string]$qeAction.SelectedItem]
+}
+function Refresh-QuickEditor{
+  if($script:qeInitializing -or !$script:shotHelper){return}
+  $fn=$script:qeKind -eq 'Fn';$action=Get-QuickAction
+  $qePick.Enabled=$action -eq 'LaunchApp'
+  $qeSave.Enabled=$false
+  $label=if(!$action){L '請選擇功能' 'Choose an action'}elseif($action -eq 'LaunchApp'){if($script:qeApp){(L '開啟 ' 'Open ')+$script:qeAppName}else{L '尚未選擇應用程式' 'Choose an app'}}else{Action-Name $action}
+  if(!$qeKey.CapturedKey){$qePreview.Text=(L '請先點上方欄位，按下想設定的鍵。' 'Click the first field and press your key.');return}
+  if($fn -and !$qeOther.CapturedKey){$qePreview.Text=(L '已辨識單按。接著點第二欄，按住 Fn 再按同一顆鍵。' 'First signal detected. Click the second field, hold Fn and press the same key.');return}
+  if($fn){
+    if(!$script:qeProbeOk -or $qeKey.MediaCommand -or $qeOther.MediaCommand -or $qeKey.CapturedModifiers -or $qeOther.CapturedModifiers){$qePreview.Text=L '未收到可攔截的實體按鍵訊號，無法安全設定。' 'No interceptable physical key signal; cannot safely configure.';return}
+    $row=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow($qeKey.CapturedKey,$qeOther.CapturedKey,'Mute')
+    if(!$row){$qePreview.Text=L '兩種訊號相同或不支援。請重新按同一顆 F 鍵；若仍相同，無法反轉。' 'The signals are identical or unsupported. Try the same F key again; firmware may not support inversion.';return}
+    $name=[KeySwitch21.HotkeyWindow]::Describe($row.Key,0)
+    $qePreview.Text="$name → $label"+[Environment]::NewLine+"Fn + $name → $name"
+  }else{
+    if(![KeySwitch21.HotkeyWindow]::AllowedKey($qeKey.CapturedKey,$qeKey.CapturedModifiers)){$qePreview.Text=L '請選擇功能鍵、Ins 或 Ctrl／Alt／Win 組合鍵。' 'Choose a function key, Insert or a Ctrl/Alt/Win chord.';return}
+    $qePreview.Text=[KeySwitch21.HotkeyWindow]::Describe($qeKey.CapturedKey,$qeKey.CapturedModifiers)+' → '+$label
+  }
+  if($action -eq 'LaunchApp' -and !$script:qeApp){return}
+  $qeSave.Enabled=[bool]$action
+}
+$qeKey.Add_TextChanged({Refresh-QuickEditor});$qeOther.Add_TextChanged({Refresh-QuickEditor})
+$qeAction.Add_SelectedIndexChanged({Refresh-QuickEditor})
+$qePick.Add_Click({
+  try{$app=Open-InstalledAppPicker $quickForm;if($app){$script:qeApp=$app.Id;$script:qeAppName=$app.Name;Refresh-QuickEditor}}
+  catch{$qeStatus.Text=$_.Exception.Message}
+})
+$qeCancel.Add_Click({$quickForm.DialogResult='Cancel'})
+$qeSave.Add_Click({
+  try{
+    Refresh-QuickEditor;if(!$qeSave.Enabled){return}
+    $action=Get-QuickAction;$payload=if($action -eq 'LaunchApp'){$script:qeApp}else{''}
+    $other=if($script:qeKind -eq 'Fn'){$qeOther.CapturedKey}else{0}
+    $plan=New-QuickPlan $script:cfg $script:qeKind $qeKey.CapturedKey $qeKey.CapturedModifiers $other $action $payload $script:qeAppName
+    if($plan.Replace -and !$script:qeSelected -and [Windows.Forms.MessageBox]::Show((L '此按鍵已設定功能，是否替換？其他規則保持原樣。' 'This key already has an action. Replace it? Other rules stay unchanged.'),'LAYR','YesNo','Question') -ne 'Yes'){return}
+    # Never override a new emergency request during editing; explicit resume on the existing pause marker only.
+    $resume=$false
+    if(Test-Path -LiteralPath $fnPause){
+      $marker=(Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks
+      if($script:qePauseAtOpen -ne $marker){$qeStatus.Text=L '設定期間收到緊急暫停要求。請取消後再重新開啟設定。' 'Emergency pause was requested during editing. Cancel and reopen settings.';return}
+      if([Windows.Forms.MessageBox]::Show((L '目前所有快捷鍵已安全暫停。確定儲存並重新啟用這類快捷鍵？' 'All shortcuts are paused. Save and resume this group?'),'LAYR','YesNo','Question') -ne 'Yes'){return}
+      $resume=$true
+    }
+    Save-QuickPlan $plan
+    if($resume -and (Test-Path -LiteralPath $fnPause) -and (Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks -eq $script:qePauseAtOpen){Remove-Item -LiteralPath $fnPause -Force -ErrorAction Stop}
+    $quickForm.DialogResult='OK'
+  }catch{$qeStatus.Text=((L '未儲存：' 'Not saved: ')+$_.Exception.Message)}
+})
+function Open-QuickEditor([string]$kind,$selection){
+  if(!$script:shotHelper){State '快捷鍵元件不可用，請重新安裝。';return}
+  $wasEditing=[bool]$script:shortcutEditing;$script:shortcutEditing=$true;$script:shotHelper.Stop()
+  try{
+    $script:qePauseAtOpen=if(Test-Path -LiteralPath $fnPause){(Get-Item -LiteralPath $fnPause).LastWriteTimeUtc.Ticks}else{0L}
+    $script:qeInitializing=$true;$script:qeKind=$kind;$script:qeSelected=$selection;$script:qeApp='';$script:qeAppName='';$script:qeProbeOk=$false
+    $fn=$kind -eq 'Fn'
+    $qeTitle.Text=if($fn){L '設定功能鍵（F1–F12）' 'Customize F1–F12'}else{L '設定快捷鍵' 'Customize a shortcut'}
+    $qeHelp.Text=if($fn){L '單按執行你想要的功能；Fn 加同一鍵，保留原本 F1–F12。只需首次辨識。' 'Plain press runs your action. Fn plus the same key keeps original F1–F12. Identify once.'}else{L '按下想修改的鍵或組合鍵，再選擇功能。' 'Press the key or chord you want to change, then choose its action.'}
+    $qeKeyLabel.Text=if($fn){L '① 單按想設定的 F 鍵' '① Press the function key normally'}else{L '① 按下快捷鍵（例如 Ins、Ctrl + F2）' '① Press a shortcut (e.g. Insert, Ctrl + F2)'}
+    $qeActionLabel.Text=if($fn){L '③ 單按時要執行什麼？' '③ What should a plain press do?'}else{L '② 選擇功能' '② Choose an action'}
+    $qeOther.Visible=$fn;$qeOtherLabel.Visible=$fn
+    $offset=if($fn){0}else{-69}
+    $qeActionLabel.Top=251+$offset;$qeAction.Top=280+$offset;$qePick.Top=278+$offset;$qePreview.Top=326+$offset;$qeStatus.Top=383+$offset;$qeSave.Top=436+$offset;$qeCancel.Top=436+$offset
+    $quickForm.ClientSize=New-Object Drawing.Size(610,(484+$offset))
+    $qeKey.Enabled=(!$selection);$qeOther.Enabled=($fn -and !$selection)
+    $qeKey.ProbeOnly=$fn;$qeOther.ProbeOnly=$fn
+    $qeKey.SetCapture(0,0);$qeOther.SetCapture(0,0);$qeAction.SelectedIndex=-1;$qeStatus.Text=''
+    if($selection){
+      $r=$selection.Rule
+      if($fn){$qeKey.SetCapture([KeySwitch21.HotkeyWindow]::FunctionActionKey($r),0);$qeOther.SetCapture($(if($r.MediaFirst){$r.Key}else{$r.ReturnKey}),0)}
+      else{$qeKey.SetCapture($r.Key,$r.Modifiers)}
+      if($r.Action -eq 'LaunchApp'){$qeAction.SelectedIndex=($qeActions.Count-1);$script:qeApp=$r.Payload;$script:qeAppName=if($r.AppName){$r.AppName}else{$r.Payload}}
+      else{$qeAction.SelectedItem=Action-Name $r.Action}
+      # Stored validated pair is safe to change the action without another typing test.
+      $script:qeProbeOk=$true
+    }elseif($fn){
+      $script:qeProbeOk=$script:shotHelper.StartFunctionProbe($qeKey,$qeOther)
+      if(!$script:qeProbeOk){$qeStatus.Text=L '無法啟動按鍵辨識，請取消後重開 LAYR。' 'Key detection unavailable. Cancel and reopen LAYR.'}
+    }
+    $script:qeInitializing=$false;Refresh-QuickEditor
+    $quickForm.DialogResult='None'
+    $owner=if($studio.Visible){$studio}elseif($deviceOptions.Visible){$deviceOptions}else{$f}
+    $result=$quickForm.ShowDialog($owner)
+  }finally{
+    $script:qeInitializing=$false;$script:shotHelper.StopFunctionProbe()
+    $script:shortcutEditing=$wasEditing
+    if($studio.Visible){Refresh-Quick;Refresh-Visual;Load-Advanced;Refresh-Overview;if($result -eq 'OK'){$studioStatus.Text=L '已儲存。按「完成」返回並啟用。' 'Saved. Choose Done to return and activate.'}}
+    else{Update-Shot -Force;State $shotStatus.Text}
+  }
+}
+$qAdd.Add_Click({Open-QuickEditor 'Shortcut' $null})
+$qFn.Add_Click({Open-QuickEditor 'Fn' $null})
+$qPair.Add_Click({$pairMenu.Show($qPair,(New-Object Drawing.Point(0,$qPair.Height)))})
+$qList.Add_SelectedIndexChanged({$selected=Get-QuickSelection;$qEdit.Enabled=[bool]$selected;$qRemove.Enabled=[bool]$selected})
+$qEdit.Add_Click({$selected=Get-QuickSelection;if($selected){Open-QuickEditor $(if($selected.Kind -eq 'Fn'){'Fn'}else{'Shortcut'}) $selected}})
+$qList.Add_DoubleClick({$selected=Get-QuickSelection;if($selected){Open-QuickEditor $(if($selected.Kind -eq 'Fn'){'Fn'}else{'Shortcut'}) $selected}})
+$tabs.Add_SelectedIndexChanged({if($tabs.SelectedTab -eq $quickTab){Refresh-Quick}})
+$qRemove.Add_Click({
+  try{$selected=Get-QuickSelection;if($selected -and [Windows.Forms.MessageBox]::Show((L '移除這一組設定並恢復原按鍵？' 'Remove this rule and restore the original key?'),'LAYR','YesNo','Question') -eq 'Yes'){Remove-QuickSelection $selected;Refresh-Quick;Refresh-Visual;Load-Advanced;Refresh-Overview}}
+  catch{$studioStatus.Text=$_.Exception.Message}
+})
+
 # Local focused-key preview. No global hooks, key logs or action execution.
 $null=Studio-Label $testTab (L '按鍵測試' 'Key test') 18 18 808 32
 $null=Studio-Label $testTab (L '點選下方欄位，按 Ins、Win + Ins 或其他組合。只顯示目前設定檔配對的功能，不執行。' 'Focus the field and press a combination. Shows matching rules without executing them.') 18 56 808 47
@@ -3232,7 +3485,7 @@ function Get-SavedShortcutOverview($settings,[bool]$paused){
     $rows+=((L '一般' 'Ordinary')+' · '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,$r.Modifiers)+' → '+(Action-Name $r.Action)+' ['+(& $state $settings.ShortcutsEnabled)+']')
   }
   foreach($r in @(Get-FunctionRows $settings.FunctionRows)){
-    $rows+=('Fn · '+[KeySwitch21.HotkeyWindow]::Describe([KeySwitch21.HotkeyWindow]::FunctionActionKey($r),0)+' → '+(Action-Name $r.Action)+' / Fn: '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+' ['+(& $state $settings.FunctionRowsEnabled)+']')
+    $rows+=('Fn · '+[KeySwitch21.HotkeyWindow]::Describe([KeySwitch21.HotkeyWindow]::FunctionActionKey($r),0)+' → '+(Quick-ActionName $r)+' / Fn: '+[KeySwitch21.HotkeyWindow]::Describe($r.Key,0)+' ['+(& $state $settings.FunctionRowsEnabled)+']')
   }
   foreach($r in @(Get-AdvancedRules $settings.AdvancedRules)){
     $scope=if($r.Scope){$r.Scope}else{'Global'}
@@ -3290,7 +3543,7 @@ $sCheck=Studio-Button $settingsTab (L '立即檢查更新' 'Check now') 18 296 1
 $sOpen=Studio-Button $settingsTab (L '下載偵測到的新版' 'Download detected version') 220 296 278 33
 $sVerify=Studio-Button $settingsTab (L '核對下載檔 SHA-256' 'Verify downloaded file') 510 296 316 33
 $sVerify.Enabled=$false
-$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.0 Beta' 18 335 808 28
+$sUpdateStatus=Studio-Label $settingsTab 'LAYR 4.1.1 Beta' 18 335 808 28
 $null=Studio-Label $settingsTab (L '診斷與相容性' 'Diagnostics and compatibility') 18 368 808 24
 $sDiag=Studio-Text $settingsTab 18 394 808 121 $true;$sDiag.ReadOnly=$true
 Name-Control $sDiag '安全診斷報告' 'Safe diagnostic report'
@@ -3337,7 +3590,7 @@ function Refresh-Diagnostics{
   $filterState=if($script:filterRecoveryFailed){'Release failed; reboot recommended'}elseif($script:filter -and $script:filter.ReleaseFailed){'Release not confirmed'}elseif($script:filter -and $script:filter.IsBlocked){'Reported blocked; physical confirmation required'}elseif($script:filter -and $script:filter.IsRunning){'Checking or releasing'}else{'Not active'}
   $shortcutState=if(Test-Path -LiteralPath $fnPause){'Emergency paused'}elseif($script:shotActivationFailed){'Activation conflict; paused'}elseif($script:shortcutEditing){'Editing; engines temporarily paused'}else{'See shortcut status'}
   $sDiag.Text=(@(
-    'LAYR 4.1.0 Beta'
+    'LAYR 4.1.1 Beta'
     ("Windows build: $build | 64-bit OS: "+[Environment]::Is64BitOperatingSystem)
     ("HPQ8001 selected: $hp | External type: $externalKind | Native probe: "+[bool]$script:probeReady)
     ("Driver DLL present (not proof loaded): "+(Test-Path -LiteralPath (Join-Path $dir 'interception.dll'))+" | Bluetooth query available: "+[bool]$script:btAvailable)
@@ -3427,7 +3680,7 @@ $releaseTimer.Add_Tick({
     $result=$task.Result
     if($result.Error -or !$result.Version){$sUpdateStatus.Text=(L '暫時無法查詢版本。' 'Update check unavailable.');return}
     $latest=[version]($result.Version.Substring(1).Replace('-beta',''))
-    if($latest -gt [version]'4.1.0'){
+    if($latest -gt [version]'4.1.1'){
       $script:availableRelease=$result;$sVerify.Enabled=[bool]$result.Sha256
       $sUpdateStatus.Text=(L '已有新版：' 'Update available: ')+$result.Version+$(if(!$result.DownloadUrl){'（請至官網下載）'})
       $tip.ShowBalloonTip(4000,'LAYR',$sUpdateStatus.Text,[Windows.Forms.ToolTipIcon]::Info)
@@ -3438,7 +3691,7 @@ $releaseTimer.Add_Tick({
 $releaseTimer.Start()
 function Refresh-Studio{
   $script:visualUndo=$null;$vSearch.Clear();$aSearch.Clear()
-  Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics;Refresh-Overview;Refresh-CaptureFolder
+  Refresh-Visual;Refresh-Profiles;Load-Advanced;Refresh-Diagnostics;Refresh-Overview;Refresh-CaptureFolder;Refresh-Quick
   $sTheme.SelectedItem=[string]$script:cfg.Theme;$sLanguage.SelectedItem=[string]$script:cfg.Language;$sAuto.Checked=[bool]$script:cfg.AutoUpdate
   $noticeCapture.Checked=[bool]$script:cfg.CaptureNotices;$noticeConnection.Checked=[bool]$script:cfg.ConnectionNotices
   if($script:shotHelper){$testCapture.SetCapture(0,0);$testOutput.Text=Get-KeyTestSummary 0 0 $script:cfg}
@@ -3447,7 +3700,7 @@ function Refresh-Studio{
 function Open-Studio{
   if(!$script:shotHelper){State 'Keyboard Studio unavailable; reinstall.';return}
   Invalidate-ProfileRoute;$script:shortcutEditing=$true;$script:shotHelper.Stop()
-  try{Refresh-Studio;$studio.DialogResult=[Windows.Forms.DialogResult]::None;[void]$studio.ShowDialog($f)}
+  try{Refresh-Studio;$tabs.SelectedTab=$quickTab;$studio.DialogResult=[Windows.Forms.DialogResult]::None;[void]$studio.ShowDialog($f)}
   finally{$script:shortcutEditing=$false;Update-Shot -Force;State $shotStatus.Text}
 }
 $bStudio.Add_Click({Open-Studio});$mStudio.Add_Click({Open-Studio})
@@ -4004,7 +4257,7 @@ try{
   $btTimer.Stop();$btTimer.Dispose();if($script:probeReady){Clear-BluetoothStatus}
   $shotTimer.Stop();$shotTimer.Dispose();if($script:shotHelper){$script:shotHelper.Dispose()}
   $profileTimer.Stop();$profileTimer.Dispose();$pDeviceTimer.Stop();$pDeviceTimer.Dispose();$releaseTimer.Stop();$releaseTimer.Dispose();$diagTimer.Stop();$diagTimer.Dispose();$studio.Dispose()
-  $shotForm.Dispose();$fnForm.Dispose();$deviceOptions.Dispose();$pairMenu.Dispose();$templateMenu.Dispose()
+  $shotForm.Dispose();$fnForm.Dispose();$quickForm.Dispose();$deviceOptions.Dispose();$pairMenu.Dispose();$templateMenu.Dispose()
   if($brandPicture.Image){$brandPicture.Image.Dispose()}
   if($script:deviceWatch){$script:deviceWatch.Dispose()}
   try{With-Lock {Restore-Inner}}catch{Log "Final recovery error: $_"}

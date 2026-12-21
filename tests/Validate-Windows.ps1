@@ -534,6 +534,10 @@ if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($mediaFirst)) -join ',') 
 if((([KeySwitch21.HotkeyWindow]::FunctionInterceptKeys($normalFirst)) -join ',') -ne '112,181'){throw 'Legacy Fn inversion routing changed'}
 if([KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(112,112,'Mute') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(0,112,'Mute') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,182,'Mute')){throw 'Ambiguous Fn output incorrectly accepted'}
 Write-Host 'Both Fn keyboard directions, media-first true F-key passthrough, collision and injection safety checks passed (no hooks installed).'
+$fnApp=[KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(181,112,'LaunchApp','SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify')
+if(!$fnApp -or !$fnApp.MediaFirst -or $fnApp.Payload -notmatch 'Spotify' -or [KeySwitch21.HotkeyWindow]::ValidateFunctionRows([KeySwitch21.FunctionRowRule[]]@($fnApp),$normal)){throw 'Fn installed-app action rejected'}
+if([KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(112,181,'LaunchApp','https://example.com') -or [KeySwitch21.HotkeyWindow]::CalibrateFunctionRow(112,181,'Mute','cmd.exe')){throw 'Fn app action accepted unsafe identity or unexpected payload'}
+
 
 
 
@@ -628,7 +632,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
     function State{}
     $studioTokens=$null;$studioErrors=$null
     $astStudio=[System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$studioTokens,[ref]$studioErrors)
-    foreach($name in @('Get-ShortcutRules','Get-FunctionRows','Action-Name','Observation-AgeMs','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
+    foreach($name in @('Get-ShortcutRules','Clean-AppLabel','Get-FunctionRows','Action-Name','Observation-AgeMs','Get-FittedBounds','Fit-VisibleWindow','Enable-WindowFit','Name-Control')){
       $definition=$astStudio.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
       . ([scriptblock]::Create($definition.Extent.Text))
     }
@@ -693,7 +697,34 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       }finally{$toast.Dispose()}
       Write-Host 'Keyboard notice actual open/recover button and body callbacks, one-shot dismissal and screenshot isolation passed.'
       Write-Host 'Screenshot preset and non-activating toast controls verified.'
-      if($tabs.TabPages.Count -ne 6 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
+      if($tabs.TabPages.Count -ne 7 -or $script:keyButtons.Count -lt 75 -or $vList.Items.Count -ne 1 -or $pList.Items.Count -ne 1){throw 'Studio layout or migration failed'}
+      if($tabs.TabPages[0] -ne $quickTab -or !$qAdd -or !$qFn -or !$qPair -or !$qeSave -or $qList.Items.Count -ne 1){throw 'Quick setup landing missing'}
+      $quickStart=[pscustomobject]@{ShortcutRules=@((Rule 45 0 'Clipboard'),(Rule 45 8 'Save'));FunctionRows=@();AdvancedRules=@();ShortcutsEnabled=$true;FunctionRowsEnabled=$false;AdvancedEnabled=$false}
+      $quickApp=New-QuickPlan $quickStart 'Shortcut' 181 0 0 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
+      if(!$quickApp.AdvancedEnabled -or $quickApp.AdvancedRules.Count -ne 1 -or $quickApp.AdvancedRules[0].AppName -ne 'Spotify' -or $quickApp.ShortcutRules.Count -ne 2 -or $quickStart.AdvancedRules.Count){throw 'Quick app mapping mutated original or lost screenshot pair'}
+      $quickFn=New-QuickPlan $quickStart 'Fn' 181 0 112 'LaunchApp' 'SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify' 'Spotify'
+      if(!$quickFn.FunctionRowsEnabled -or !$quickFn.FunctionRows[0].MediaFirst -or $quickFn.FunctionRows[0].Key -ne 112 -or $quickFn.FunctionRows[0].AppName -ne 'Spotify' -or $quickStart.FunctionRows.Count){throw 'Quick Fn media-first/app plan regression'}
+      $quickReedit=New-QuickPlan $quickFn 'Fn' 181 0 112 'Mute' ''
+      if(!$quickReedit.Replace -or $quickReedit.FunctionRows.Count -ne 1 -or $quickReedit.FunctionRows[0].Action -ne 'Mute' -or $quickFn.FunctionRows[0].Action -ne 'LaunchApp'){throw 'Quick Fn edit needed recalibration or mutated original'}
+      $quickReplace=New-QuickPlan $quickStart 'Shortcut' 45 0 0 'Snip' ''
+      if(!$quickReplace.Replace -or $quickReplace.ShortcutRules.Count -ne 2 -or $quickReplace.ShortcutRules[0].Modifiers -ne 8){throw 'Quick normal replacement lost companion screenshot rule'}
+      foreach($case in @('badKey','sameFn','conflict','badApp')){
+        $rejected=$false
+        try{switch($case){
+          'badKey'{$null=New-QuickPlan $quickStart 'Shortcut' 65 0 0 'Mute' ''}
+          'sameFn'{$null=New-QuickPlan $quickStart 'Fn' 112 0 112 'Mute' ''}
+          'conflict'{$null=New-QuickPlan $quickApp 'Fn' 181 0 112 'Mute' ''}
+          'badApp'{$null=New-QuickPlan $quickStart 'Shortcut' 181 0 0 'LaunchApp' 'https://example.com'}
+        }}catch{$rejected=$true}
+        if(!$rejected){throw "Quick invalid plan accepted: $case"}
+      }
+      $qsBefore=Normal-RuleSignature $script:cfg.ShortcutRules
+      $script:qeInitializing=$true;$script:qeKind='Fn';$script:qeProbeOk=$true;$qeKey.SetCapture(181,0);$qeOther.SetCapture(112,0);$qeAction.SelectedIndex=0;$script:qeInitializing=$false
+      Refresh-QuickEditor
+      if(!$qeSave.Enabled -or $qePreview.Text -notmatch 'Fn \+ F1' -or (Normal-RuleSignature $script:cfg.ShortcutRules) -cne $qsBefore){throw 'Quick Fn live preview incorrect or mutated original'}
+      $qeOther.SetCapture(181,0);Refresh-QuickEditor
+      if($qeSave.Enabled){throw 'Quick editor enabled Save without different Fn outputs'}
+      Write-Host 'Quick setup controls, app selection plan, saved Fn action edit, screenshot pair preservation, conflict/ambiguity gates and non-mutating preview passed (no hooks or app launch).'
       # Search is literal; filtered list mutations target original identities, not row numbers.
       if(!(Test-RuleSearch 'Win + Insert Save PNG' 'win ins save') -or (Test-RuleSearch 'Win + Insert' '*')){throw 'Literal shortcut search failed'}
       $initialRules=@(Get-ShortcutRules $script:cfg.ShortcutRules)
@@ -875,7 +906,7 @@ Write-Host 'Advanced rules, gesture timing, application scope, update asset allo
       if($diagTimer){$diagTimer.Stop();$diagTimer.Dispose()}
       if($pDeviceTimer){$pDeviceTimer.Stop();$pDeviceTimer.Dispose()}
       if($releaseTimer){$releaseTimer.Stop();$releaseTimer.Dispose()}
-      if($studio){$studio.Dispose()};$f.Dispose();$menu.Dispose();$bStudio.Dispose();$in.Dispose();$ex.Dispose()
+      if($quickForm){$quickForm.Dispose()};if($studio){$studio.Dispose()};$f.Dispose();$menu.Dispose();$bStudio.Dispose();$in.Dispose();$ex.Dispose()
       $script:shotHelper=$null
     }
 }
